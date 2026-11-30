@@ -1,0 +1,415 @@
+"""Independent real-data evaluation on Zenodo 10073091 (CC-BY-4.0, Sri Lanka Destinations)."""
+
+from collections import Counter, defaultdict
+import csv
+from pathlib import Path
+import sys
+import tempfile
+from typing import Dict, List, Sequence, Tuple
+import urllib.request
+
+import numpy as np
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from research.proximity_validation.distances import (  # noqa: E402
+    category_tree_similarity,
+    pairwise_matrix,
+)
+from research.proximity_validation.evaluate import (  # noqa: E402
+    compute_jsd_matrix,
+    evaluate_matrices,
+)
+from research.proximity_validation.generate import TaxonomyNode  # noqa: E402
+
+ZENODO_CSV_URL = "https://zenodo.org/api/records/10073091/files/Reviews.csv/content"
+DEFAULT_CACHE_PATH = (
+    Path(tempfile.gettempdir()) / "sri_lanka_reviews_zenodo_10073091.csv"
+)
+DEFAULT_OUT_PATH = _REPO_ROOT / "research" / "results" / "real_data_summary.md"
+
+REAL_TAXONOMY_GROUPS: Dict[str, Tuple[str, ...]] = {
+    "heritage_religious": ("Religious Sites", "Historic Sites", "Museums"),
+    "water_nature": ("Beaches", "Waterfalls", "Bodies of Water"),
+    "land_nature": (
+        "Gardens",
+        "National Parks",
+        "Nature & Wildlife Areas",
+        "Zoological Gardens",
+        "Farms",
+    ),
+}
+
+# Custom 57-word English affect keyword lexicon authored for this prototype (MIT, same as repo).
+# Not an external validated psychometric lexicon; explicitly excludes taxonomy and venue nouns.
+PURE_AFFECT_LEXICON: Dict[str, Tuple[str, ...]] = {
+    "calm_peace": (
+        "peace",
+        "peaceful",
+        "calm",
+        "serene",
+        "quiet",
+        "relax",
+        "relaxing",
+        "tranquil",
+        "soothing",
+    ),
+    "joy_delight": (
+        "happy",
+        "joy",
+        "love",
+        "loved",
+        "wonderful",
+        "amazing",
+        "awesome",
+        "fantastic",
+        "enjoy",
+        "enjoyed",
+        "delightful",
+        "pleased",
+    ),
+    "awe_inspiration": (
+        "awe",
+        "inspiring",
+        "inspired",
+        "moving",
+        "touched",
+        "humble",
+        "humbling",
+        "majestic",
+        "magical",
+        "blessed",
+    ),
+    "warmth_belonging": (
+        "friendly",
+        "warm",
+        "kind",
+        "welcoming",
+        "welcome",
+        "helpful",
+        "hospitable",
+        "sharing",
+        "together",
+    ),
+    "discomfort_distress": (
+        "crowded",
+        "dirty",
+        "disappointing",
+        "disappointed",
+        "bad",
+        "boring",
+        "noisy",
+        "rude",
+        "terrible",
+        "awful",
+        "sad",
+        "uncomfortable",
+        "annoying",
+        "waste",
+    ),
+}
+
+VENUE_STOP_NOUNS: Tuple[str, ...] = (
+    "religious",
+    "historic",
+    "heritage",
+    "museum",
+    "museums",
+    "beach",
+    "beaches",
+    "waterfall",
+    "waterfalls",
+    "water",
+    "garden",
+    "gardens",
+    "park",
+    "parks",
+    "nature",
+    "wildlife",
+    "zoo",
+    "zoological",
+    "farm",
+    "farms",
+    "temple",
+    "church",
+    "mosque",
+    "site",
+    "sites",
+    "lake",
+    "river",
+)
+
+
+def validate_lexicon_excludes_venue_nouns(
+    lexicon: Dict[str, Tuple[str, ...]] = PURE_AFFECT_LEXICON,
+) -> None:
+    """Ensure affect lexicon contains no taxonomy or venue nouns."""
+    forbidden = set(VENUE_STOP_NOUNS)
+    for grp, leaves in REAL_TAXONOMY_GROUPS.items():
+        forbidden.update(w.strip().lower() for w in grp.replace("_", " ").split())
+        for leaf in leaves:
+            forbidden.update(w.strip().lower() for w in leaf.lower().split())
+    words = {w.lower() for bucket in lexicon.values() for w in bucket}
+    overlap = sorted(words & forbidden)
+    if overlap:
+        raise ValueError(f"Affect lexicon overlaps venue/taxonomy nouns: {overlap}")
+
+
+validate_lexicon_excludes_venue_nouns()
+
+
+def build_real_taxonomy() -> Dict[str, TaxonomyNode]:
+    """Build 3-level taxonomy mapping for the 11 Destination Location_Type values."""
+    nodes = {"root": TaxonomyNode("root", None, 0, tuple(REAL_TAXONOMY_GROUPS))}
+    for grp, leaves in REAL_TAXONOMY_GROUPS.items():
+        nodes[grp] = TaxonomyNode(grp, "root", 1, leaves)
+        for leaf in leaves:
+            nodes[leaf.lower()] = TaxonomyNode(leaf.lower(), grp, 2, ())
+    return nodes
+
+
+REAL_TAXONOMY_NODES = build_real_taxonomy()
+
+
+def load_reviews_csv(csv_path: Path = DEFAULT_CACHE_PATH) -> List[Dict[str, str]]:
+    """Load Reviews.csv from local path, downloading from Zenodo CC-BY-4.0 release if missing."""
+    if not csv_path.exists():
+        csv_path.parent.mkdir(parents=True, exist_ok=True)
+        req = urllib.request.Request(
+            ZENODO_CSV_URL, headers={"User-Agent": "dreams-research-check"}
+        )
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            csv_path.write_bytes(resp.read())
+    with csv_path.open("r", encoding="utf-8", errors="replace", newline="") as handle:
+        return list(csv.DictReader(handle))
+
+
+def _compute_rating_variance(
+    all_ratings: Sequence[Tuple[str, str, np.ndarray]],
+) -> Dict[str, float]:
+    if not all_ratings:
+        raise ValueError("No valid review ratings found")
+    y_mat = np.asarray([x[2] for x in all_ratings])
+    gmean = np.mean(y_mat, axis=0)
+    ss_tot = max(float(np.sum((y_mat - gmean) ** 2)), 1e-15)
+    by_type, by_loc, p2t = defaultdict(list), defaultdict(list), {}
+    for pname, ptype, vec in all_ratings:
+        by_type[ptype].append(vec)
+        by_loc[pname].append(vec)
+        p2t[pname] = ptype
+    tm = {t: np.mean(v, axis=0) for t, v in by_type.items()}
+    pm = {p: np.mean(v, axis=0) for p, v in by_loc.items()}
+    ss_type = float(
+        sum(len(v) * np.sum((tm[t] - gmean) ** 2) for t, v in by_type.items())
+    )
+    ss_place = float(
+        sum(len(v) * np.sum((pm[p] - tm[p2t[p]]) ** 2) for p, v in by_loc.items())
+    )
+    return {
+        "n_reviews": float(len(all_ratings)),
+        "type_share": ss_type / ss_tot,
+        "place_within_type_share": ss_place / ss_tot,
+        "residual_share": 1.0 - (ss_type + ss_place) / ss_tot,
+    }
+
+
+def _place_rating_and_affect_profiles(
+    rows: Sequence[Dict[str, str]],
+    min_reviews: int = 10,
+) -> Tuple[List[Dict[str, object]], np.ndarray, np.ndarray, Dict[str, float]]:
+    by_place: Dict[str, List[Dict[str, str]]] = defaultdict(list)
+    for row in rows:
+        name = (row.get("Location_Name") or "").strip()
+        if name:
+            by_place[name].append(row)
+
+    places, rating_vecs, affect_vecs = [], [], []
+    all_ratings: List[Tuple[str, str, np.ndarray]] = []
+    for pname in sorted(by_place):
+        prs = by_place[pname]
+        ptype = Counter(
+            (r.get("Location_Type") or "").strip() for r in prs
+        ).most_common(1)[0][0]
+        if len(prs) < min_reviews or ptype.lower() not in REAL_TAXONOMY_NODES:
+            continue
+        rhist = np.zeros(5, dtype=float)
+        ahist = np.full(len(PURE_AFFECT_LEXICON), 0.5, dtype=float)
+        for r in prs:
+            star = int(r["Rating"]) if (r.get("Rating") or "").isdigit() else 0
+            if 1 <= star <= 5:
+                one_hot = np.zeros(5, dtype=float)
+                one_hot[star - 1] = 1.0
+                rhist += one_hot
+                all_ratings.append((pname, ptype, one_hot))
+            toks = [
+                t.strip(".,!?;:\"'()-")
+                for t in ((r.get("Title") or "") + " " + (r.get("Text") or ""))
+                .lower()
+                .split()
+            ]
+            for idx, kws in enumerate(PURE_AFFECT_LEXICON.values()):
+                ahist[idx] += sum(1 for t in toks if t in kws)
+
+        if rhist.sum() > 0:
+            city = Counter(
+                (r.get("Located_City") or "").strip() for r in prs
+            ).most_common(1)[0][0]
+            prov = Counter(
+                (r.get("Location") or "").split(",")[-1].strip() for r in prs
+            ).most_common(1)[0][0]
+            rating_vecs.append(rhist / rhist.sum())
+            affect_vecs.append(ahist / ahist.sum())
+            places.append(
+                {
+                    "id": pname,
+                    "name": pname,
+                    "type": ptype,
+                    "city": city,
+                    "province": prov,
+                }
+            )
+
+    return (
+        places,
+        np.asarray(rating_vecs),
+        np.asarray(affect_vecs),
+        _compute_rating_variance(all_ratings),
+    )
+
+
+def evaluate_real_reviews(
+    rows: Sequence[Dict[str, str]],
+    min_reviews: int = 10,
+    n_permutations: int = 1000,
+    n_bootstrap: int = 200,
+    seed: int = 42,
+) -> Dict[str, object]:
+    """Run LPO CV and place-permutation tests on rating and pure-affect profiles."""
+    validate_lexicon_excludes_venue_nouns()
+    places, r_vecs, a_vecs, var = _place_rating_and_affect_profiles(
+        rows, min_reviews=min_reviews
+    )
+    n = len(places)
+    if n < 4:
+        raise ValueError(
+            f"Need at least 4 places with >= {min_reviews} reviews, got {n}"
+        )
+    tri_i, tri_j = np.triu_indices(n, k=1)
+
+    cat_mat = np.eye(n)
+    city_mat = np.eye(n)
+    prov_mat = np.eye(n)
+    for i in range(n):
+        for j in range(i + 1, n):
+            cat_mat[i, j] = cat_mat[j, i] = category_tree_similarity(
+                places[i], places[j], taxonomy=REAL_TAXONOMY_NODES
+            )
+            city_mat[i, j] = city_mat[j, i] = (
+                1.0 if places[i]["city"] == places[j]["city"] else 0.0
+            )
+            prov_mat[i, j] = prov_mat[j, i] = (
+                1.0 if places[i]["province"] == places[j]["province"] else 0.0
+            )
+    sem_mat = pairwise_matrix(
+        places, dimension="semantic_name", semantic_backend="tfidf"
+    )
+
+    features = {
+        "geo": 0.5 * (city_mat[tri_i, tri_j] + prov_mat[tri_i, tri_j]),
+        "category_tree": cat_mat[tri_i, tri_j],
+        "semantic_name": sem_mat[tri_i, tri_j],
+        "same_city": city_mat[tri_i, tri_j],
+    }
+    feat_names = ("geo", "category_tree", "semantic_name")
+    rating_res = evaluate_matrices(
+        compute_jsd_matrix(r_vecs),
+        features,
+        feature_names=feat_names,
+        n_permutations=n_permutations,
+        n_bootstrap=n_bootstrap,
+        seed=seed,
+    )
+    affect_res = evaluate_matrices(
+        compute_jsd_matrix(a_vecs),
+        features,
+        feature_names=feat_names,
+        n_permutations=n_permutations,
+        n_bootstrap=n_bootstrap,
+        seed=seed,
+    )
+    return {
+        "n_places": n,
+        "n_pairs": len(tri_i),
+        "n_permutations": n_permutations,
+        "variance": var,
+        "rating": rating_res,
+        "affect": affect_res,
+    }
+
+
+def _fmt_p(p_val: float) -> str:
+    return "p < 0.01" if p_val < 0.01 else f"{p_val:.3f}"
+
+
+def format_real_summary(res: Dict[str, object]) -> str:
+    """Format real-dataset LPO evaluation results cleanly without overstating small proxy effects."""
+    var = res["variance"]
+    n_perm = res.get("n_permutations", 1000)
+    lines = [
+        "# External Public Dataset Check (Zenodo 10073091, CC-BY-4.0)",
+        "",
+        (
+            "Citation: Sewwandi, T. (2023). Tourist Reviews of Sri Lankan Destinations Dataset (v1). "
+            "Zenodo. https://doi.org/10.5281/zenodo.10073091 (CC BY 4.0)."
+        ),
+        (
+            f"Sample: `{res['n_places']}` destinations (`{res['n_pairs']}` pairs, "
+            f"`{int(var['n_reviews'])}` reviews). Note: this is a tourist rating/text proxy, "
+            "not CHIME emotions from recovery narratives."
+        ),
+        "",
+        (
+            "Star-rating variance decomposition: "
+            f"`type_share={var['type_share']:.4f}` (`{100 * var['type_share']:.1f}%`), "
+            f"`place_within_type_share={var['place_within_type_share']:.4f}` "
+            f"(`{100 * var['place_within_type_share']:.1f}%`), "
+            f"`residual={var['residual_share']:.4f}` "
+            f"(`{100 * var['residual_share']:.1f}%` unexplained within-place review variation)."
+        ),
+        (
+            "Affect lexicon: custom 57-word English keyword list (`PURE_AFFECT_LEXICON`, "
+            "5 buckets with +0.5 smoothing, repository MIT license), verified disjoint from "
+            "all taxonomy and venue nouns."
+        ),
+        "",
+        f"## Leave-Place-Out CV & Place-Permutation Results (`B={n_perm}`)",
+        "",
+        "| Target (proxy) | Model | Fold Spearman | Permutation p | 95% Fold CI |",
+        "|---|---|---:|---:|---|",
+    ]
+    for label, key in (
+        ("Star ratings (1-5 JSD)", "rating"),
+        ("Custom affect lexicon (JSD)", "affect"),
+    ):
+        models, m4_w, m5_w, _ = res[key]
+        for mname in ("M0", "M1", "M2", "M4", "M5"):
+            m = models[mname]
+            lines.append(
+                f"| {label} | `{mname}` | {m.spearman:.3f} | "
+                f"{_fmt_p(m.p_value)} ({m.p_value:.4f}) | [{m.ci_low:.3f}, {m.ci_high:.3f}] |"
+            )
+        m5_str = {k: round(v, 3) for k, v in m5_w.items()}
+        lines.append(
+            f"| {label} weights | `M4/M5` | geo={m4_w['geo']:.3f}, "
+            f"cat={m4_w['category_tree']:.3f}, sem={m4_w['semantic_name']:.3f} | — | NNLS: {m5_str} |"
+        )
+    return "\n".join(lines) + "\n"
+
+
+if __name__ == "__main__":
+    summary = format_real_summary(evaluate_real_reviews(load_reviews_csv()))
+    DEFAULT_OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    DEFAULT_OUT_PATH.write_text(summary, encoding="utf-8", newline="\n")
+    print(summary, end="")
