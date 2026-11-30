@@ -1,4 +1,4 @@
-"""Reproduce the baseline DREAMS proximity and signature behavior."""
+"""Reproduce baseline DREAMS proximity and type-pooled signature behavior."""
 
 from pathlib import Path
 import sys
@@ -35,297 +35,179 @@ CATEGORY_ONLY_WEIGHTS: Dict[str, float] = {
 }
 DEFAULT_OUTPUT_PATH = _REPO_ROOT / "research" / "results" / "baseline_output.txt"
 
+_PLACE_SPECS = (
+    (
+        "anc_church_recovery",
+        "St. John's",
+        "Anchorage",
+        61.2176,
+        -149.8997,
+        "church",
+        "english",
+        ["christian", "community", "alaskan"],
+    ),
+    (
+        "anc_clinic_north",
+        "North Star Clinic",
+        "Anchorage",
+        61.2195,
+        -149.8940,
+        "clinic",
+        "english",
+        ["healthcare", "community", "alaskan"],
+    ),
+    (
+        "anc_park_town",
+        "Town Square Park",
+        "Anchorage",
+        61.2178,
+        -149.8950,
+        "park",
+        "english",
+        ["outdoor", "public", "alaskan"],
+    ),
+    (
+        "anc_cafe_kaladi",
+        "Kaladi Cafe",
+        "Anchorage",
+        61.2165,
+        -149.8880,
+        "cafe",
+        "english",
+        ["coffee", "social", "alaskan"],
+    ),
+    (
+        "sea_church_grief",
+        "St. James Chapel",
+        "Seattle",
+        47.6074,
+        -122.3257,
+        "church",
+        "english",
+        ["christian", "memorial", "pacific_northwest"],
+    ),
+    (
+        "sea_hospital_harbor",
+        "Harborview Hospital",
+        "Seattle",
+        47.6040,
+        -122.3240,
+        "hospital",
+        "english",
+        ["healthcare", "emergency", "pacific_northwest"],
+    ),
+    (
+        "sea_park_cal",
+        "Cal Anderson Park",
+        "Seattle",
+        47.6175,
+        -122.3190,
+        "park",
+        "english",
+        ["outdoor", "public", "pacific_northwest"],
+    ),
+    (
+        "sea_cafe_victrola",
+        "Victrola Cafe",
+        "Seattle",
+        47.6130,
+        -122.3220,
+        "cafe",
+        "english",
+        ["coffee", "social", "pacific_northwest"],
+    ),
+    (
+        "lis_church_se",
+        "Lisbon Cathedral",
+        "Lisbon",
+        38.7098,
+        -9.1326,
+        "church",
+        "portuguese",
+        ["christian", "catholic", "european"],
+    ),
+    (
+        "lis_hospital_jose",
+        "Hospital de Sao Jose",
+        "Lisbon",
+        38.7176,
+        -9.1370,
+        "hospital",
+        "portuguese",
+        ["healthcare", "public", "european"],
+    ),
+    (
+        "lis_park_eduardo",
+        "Parque Eduardo VII",
+        "Lisbon",
+        38.7285,
+        -9.1520,
+        "park",
+        "portuguese",
+        ["outdoor", "public", "european"],
+    ),
+    (
+        "lis_cafe_brasileira",
+        "Cafe A Brasileira",
+        "Lisbon",
+        38.7106,
+        -9.1422,
+        "cafe",
+        "portuguese",
+        ["coffee", "historic", "european"],
+    ),
+)
+
+_VISIT_SPECS = (
+    ("anc_church_recovery", "church", (0.85, 0.90, 0.70, 0.85, 0.75)),
+    ("anc_church_recovery", "church", (0.80, 0.85, 0.75, 0.80, 0.70)),
+    ("anc_church_recovery", "church", (0.90, 0.85, 0.75, 0.90, 0.80)),
+    ("sea_church_grief", "church", (0.25, 0.20, 0.30, 0.65, 0.15)),
+    ("sea_church_grief", "church", (0.20, 0.15, 0.25, 0.60, 0.20)),
+    ("sea_church_grief", "church", (0.30, 0.25, 0.35, 0.70, 0.25)),
+    ("anc_clinic_north", "clinic", (0.55, 0.70, 0.45, 0.50, 0.65)),
+    ("anc_clinic_north", "clinic", (0.60, 0.75, 0.50, 0.55, 0.70)),
+    ("sea_hospital_harbor", "hospital", (0.30, 0.40, 0.25, 0.35, 0.30)),
+    ("sea_hospital_harbor", "hospital", (0.35, 0.45, 0.30, 0.40, 0.35)),
+    ("anc_park_town", "park", (0.65, 0.75, 0.60, 0.70, 0.75)),
+    ("sea_park_cal", "park", (0.70, 0.80, 0.65, 0.72, 0.78)),
+    ("anc_cafe_kaladi", "cafe", (0.75, 0.65, 0.60, 0.55, 0.60)),
+    ("lis_cafe_brasileira", "cafe", (0.80, 0.70, 0.65, 0.60, 0.65)),
+)
+
 
 def build_baseline_places() -> List[Dict]:
-    """Return 12 hand-written places across Anchorage, Seattle, and Lisbon."""
+    """Return 12 sample places across Anchorage, Seattle, and Lisbon."""
+    keys = (
+        "id",
+        "name",
+        "city",
+        "latitude",
+        "longitude",
+        "type",
+        "language",
+        "cultural_tags",
+    )
     return [
-        {
-            "id": "anc_church_recovery",
-            "name": "St. John's Community Church",
-            "city": "Anchorage",
-            "latitude": 61.2176,
-            "longitude": -149.8997,
-            "type": "church",
-            "language": "english",
-            "cultural_tags": ["christian", "community", "alaskan"],
-        },
-        {
-            "id": "anc_clinic_north",
-            "name": "North Star Free Clinic",
-            "city": "Anchorage",
-            "latitude": 61.2195,
-            "longitude": -149.8940,
-            "type": "clinic",
-            "language": "english",
-            "cultural_tags": ["healthcare", "community", "alaskan"],
-        },
-        {
-            "id": "anc_park_town",
-            "name": "Town Square Park",
-            "city": "Anchorage",
-            "latitude": 61.2178,
-            "longitude": -149.8950,
-            "type": "park",
-            "language": "english",
-            "cultural_tags": ["outdoor", "public", "alaskan"],
-        },
-        {
-            "id": "anc_cafe_kaladi",
-            "name": "Kaladi Brothers Cafe",
-            "city": "Anchorage",
-            "latitude": 61.2165,
-            "longitude": -149.8880,
-            "type": "cafe",
-            "language": "english",
-            "cultural_tags": ["coffee", "social", "alaskan"],
-        },
-        {
-            "id": "sea_church_grief",
-            "name": "St. James Memorial Chapel",
-            "city": "Seattle",
-            "latitude": 47.6074,
-            "longitude": -122.3257,
-            "type": "church",
-            "language": "english",
-            "cultural_tags": ["christian", "memorial", "pacific_northwest"],
-        },
-        {
-            "id": "sea_hospital_harbor",
-            "name": "Harborview Medical Hospital",
-            "city": "Seattle",
-            "latitude": 47.6040,
-            "longitude": -122.3240,
-            "type": "hospital",
-            "language": "english",
-            "cultural_tags": ["healthcare", "emergency", "pacific_northwest"],
-        },
-        {
-            "id": "sea_park_cal",
-            "name": "Cal Anderson Park",
-            "city": "Seattle",
-            "latitude": 47.6175,
-            "longitude": -122.3190,
-            "type": "park",
-            "language": "english",
-            "cultural_tags": ["outdoor", "public", "pacific_northwest"],
-        },
-        {
-            "id": "sea_cafe_victrola",
-            "name": "Victrola Coffee Cafe",
-            "city": "Seattle",
-            "latitude": 47.6130,
-            "longitude": -122.3220,
-            "type": "cafe",
-            "language": "english",
-            "cultural_tags": ["coffee", "social", "pacific_northwest"],
-        },
-        {
-            "id": "lis_church_se",
-            "name": "Lisbon Cathedral",
-            "city": "Lisbon",
-            "latitude": 38.7098,
-            "longitude": -9.1326,
-            "type": "church",
-            "language": "portuguese",
-            "cultural_tags": ["christian", "catholic", "european"],
-        },
-        {
-            "id": "lis_hospital_jose",
-            "name": "Hospital de Sao Jose",
-            "city": "Lisbon",
-            "latitude": 38.7176,
-            "longitude": -9.1370,
-            "type": "hospital",
-            "language": "portuguese",
-            "cultural_tags": ["healthcare", "public", "european"],
-        },
-        {
-            "id": "lis_park_eduardo",
-            "name": "Parque Eduardo VII",
-            "city": "Lisbon",
-            "latitude": 38.7285,
-            "longitude": -9.1520,
-            "type": "park",
-            "language": "portuguese",
-            "cultural_tags": ["outdoor", "public", "european"],
-        },
-        {
-            "id": "lis_cafe_brasileira",
-            "name": "Cafe A Brasileira",
-            "city": "Lisbon",
-            "latitude": 38.7106,
-            "longitude": -9.1422,
-            "type": "cafe",
-            "language": "portuguese",
-            "cultural_tags": ["coffee", "historic", "european"],
-        },
+        {k: (list(v) if isinstance(v, list) else v) for k, v in zip(keys, row)}
+        for row in _PLACE_SPECS
     ]
 
 
 def build_baseline_visits() -> List[Dict]:
-    """Return hand-made CHIME visit records showing within-type place differences."""
+    """Return sample CHIME visit dicts demonstrating within-type place divergence."""
     return [
-        {
-            "place_id": "anc_church_recovery",
-            "place_type": "church",
-            "chime": {
-                "Connectedness": 0.85,
-                "Hope": 0.90,
-                "Identity": 0.70,
-                "Meaning": 0.85,
-                "Empowerment": 0.75,
-            },
-        },
-        {
-            "place_id": "anc_church_recovery",
-            "place_type": "church",
-            "chime": {
-                "Connectedness": 0.80,
-                "Hope": 0.85,
-                "Identity": 0.75,
-                "Meaning": 0.80,
-                "Empowerment": 0.70,
-            },
-        },
-        {
-            "place_id": "anc_church_recovery",
-            "place_type": "church",
-            "chime": {
-                "Connectedness": 0.90,
-                "Hope": 0.85,
-                "Identity": 0.75,
-                "Meaning": 0.90,
-                "Empowerment": 0.80,
-            },
-        },
-        {
-            "place_id": "sea_church_grief",
-            "place_type": "church",
-            "chime": {
-                "Connectedness": 0.25,
-                "Hope": 0.20,
-                "Identity": 0.30,
-                "Meaning": 0.65,
-                "Empowerment": 0.15,
-            },
-        },
-        {
-            "place_id": "sea_church_grief",
-            "place_type": "church",
-            "chime": {
-                "Connectedness": 0.20,
-                "Hope": 0.15,
-                "Identity": 0.25,
-                "Meaning": 0.60,
-                "Empowerment": 0.20,
-            },
-        },
-        {
-            "place_id": "sea_church_grief",
-            "place_type": "church",
-            "chime": {
-                "Connectedness": 0.30,
-                "Hope": 0.25,
-                "Identity": 0.35,
-                "Meaning": 0.70,
-                "Empowerment": 0.25,
-            },
-        },
-        {
-            "place_id": "anc_clinic_north",
-            "place_type": "clinic",
-            "chime": {
-                "Connectedness": 0.55,
-                "Hope": 0.70,
-                "Identity": 0.45,
-                "Meaning": 0.50,
-                "Empowerment": 0.65,
-            },
-        },
-        {
-            "place_id": "anc_clinic_north",
-            "place_type": "clinic",
-            "chime": {
-                "Connectedness": 0.60,
-                "Hope": 0.75,
-                "Identity": 0.50,
-                "Meaning": 0.55,
-                "Empowerment": 0.70,
-            },
-        },
-        {
-            "place_id": "sea_hospital_harbor",
-            "place_type": "hospital",
-            "chime": {
-                "Connectedness": 0.30,
-                "Hope": 0.40,
-                "Identity": 0.25,
-                "Meaning": 0.35,
-                "Empowerment": 0.30,
-            },
-        },
-        {
-            "place_id": "sea_hospital_harbor",
-            "place_type": "hospital",
-            "chime": {
-                "Connectedness": 0.35,
-                "Hope": 0.45,
-                "Identity": 0.30,
-                "Meaning": 0.40,
-                "Empowerment": 0.35,
-            },
-        },
-        {
-            "place_id": "anc_park_town",
-            "place_type": "park",
-            "chime": {
-                "Connectedness": 0.65,
-                "Hope": 0.75,
-                "Identity": 0.60,
-                "Meaning": 0.70,
-                "Empowerment": 0.75,
-            },
-        },
-        {
-            "place_id": "sea_park_cal",
-            "place_type": "park",
-            "chime": {
-                "Connectedness": 0.70,
-                "Hope": 0.80,
-                "Identity": 0.65,
-                "Meaning": 0.72,
-                "Empowerment": 0.78,
-            },
-        },
-        {
-            "place_id": "anc_cafe_kaladi",
-            "place_type": "cafe",
-            "chime": {
-                "Connectedness": 0.75,
-                "Hope": 0.65,
-                "Identity": 0.60,
-                "Meaning": 0.55,
-                "Empowerment": 0.60,
-            },
-        },
-        {
-            "place_id": "lis_cafe_brasileira",
-            "place_type": "cafe",
-            "chime": {
-                "Connectedness": 0.80,
-                "Hope": 0.70,
-                "Identity": 0.65,
-                "Meaning": 0.60,
-                "Empowerment": 0.65,
-            },
-        },
+        {"place_id": pid, "place_type": pt, "chime": dict(zip(CHIME_DIMENSIONS, vec))}
+        for pid, pt, vec in _VISIT_SPECS
     ]
 
 
-def compute_pairwise_geo_km(places: Sequence[Dict]) -> np.ndarray:
-    """Compute pairwise Haversine distance matrix in kilometers."""
+def compute_proximity_matrix(
+    places: Sequence[Dict], weights: Optional[Dict[str, float]] = None
+) -> np.ndarray:
+    """Compute the symmetric N x N composite_proximity matrix using existing DREAMS helpers."""
     n = len(places)
-    distances = np.zeros((n, n), dtype=float)
+    mat = np.eye(n, dtype=float)
     for i in range(n):
         for j in range(i + 1, n):
             dist_km = (
@@ -337,97 +219,50 @@ def compute_pairwise_geo_km(places: Sequence[Dict]) -> np.ndarray:
                 )
                 / 1000.0
             )
-            distances[i, j] = dist_km
-            distances[j, i] = dist_km
-    return distances
+            geo_prox = normalize_geographic_distance(dist_km)
+            score = composite_proximity(
+                {**places[i], "geo_proximity": geo_prox},
+                {**places[j], "geo_proximity": geo_prox},
+                weights=weights,
+            )
+            mat[i, j] = mat[j, i] = score
+    return mat
 
 
-def compute_proximity_matrix(
-    places: Sequence[Dict],
-    weights: Optional[Dict[str, float]] = None,
-) -> np.ndarray:
-    """Compute the N x N composite_proximity matrix using DREAMS existing functions."""
-    n = len(places)
-    matrix = np.zeros((n, n), dtype=float)
-    for i in range(n):
-        for j in range(i, n):
-            if i == j:
-                geo_prox = normalize_geographic_distance(0.0)
-            else:
-                dist_km = (
-                    calculate_distance(
-                        places[i]["latitude"],
-                        places[i]["longitude"],
-                        places[j]["latitude"],
-                        places[j]["longitude"],
-                    )
-                    / 1000.0
-                )
-                geo_prox = normalize_geographic_distance(dist_km)
-            p_i = {**places[i], "geo_proximity": geo_prox}
-            p_j = {**places[j], "geo_proximity": geo_prox}
-            score = composite_proximity(p_i, p_j, weights=weights)
-            matrix[i, j] = score
-            matrix[j, i] = score
-    return matrix
+def _group_signatures(
+    visits: Sequence[Dict], key_field: str
+) -> Dict[str, PlaceEmotionSignature]:
+    grouped: Dict[str, List[Dict[str, float]]] = {}
+    for visit in visits:
+        grouped.setdefault(visit[key_field], []).append(visit["chime"])
+    return {key: build_place_signature(key, chimes) for key, chimes in grouped.items()}
 
 
 def build_type_signatures(visits: Sequence[Dict]) -> Dict[str, PlaceEmotionSignature]:
     """Aggregate visit CHIME dicts into one PlaceEmotionSignature per place_type."""
-    grouped: Dict[str, List[Dict[str, float]]] = {}
-    for visit in visits:
-        grouped.setdefault(visit["place_type"], []).append(visit["chime"])
-    return {
-        place_type: build_place_signature(place_type, chime_list)
-        for place_type, chime_list in grouped.items()
-    }
+    return _group_signatures(visits, "place_type")
 
 
 def build_instance_signatures(
     visits: Sequence[Dict],
 ) -> Dict[str, PlaceEmotionSignature]:
-    """Aggregate visit CHIME dicts per physical place_id for comparison only."""
-    grouped: Dict[str, List[Dict[str, float]]] = {}
-    for visit in visits:
-        grouped.setdefault(visit["place_id"], []).append(visit["chime"])
-    return {
-        place_id: build_place_signature(place_id, chime_list)
-        for place_id, chime_list in grouped.items()
-    }
+    """Aggregate visit CHIME dicts per physical place_id."""
+    return _group_signatures(visits, "place_id")
 
 
 def get_signature_for_place(
-    place: Dict,
-    type_signatures: Dict[str, PlaceEmotionSignature],
+    place: Dict, type_signatures: Dict[str, PlaceEmotionSignature]
 ) -> PlaceEmotionSignature:
-    """Look up the current type-level PlaceEmotionSignature for a place."""
+    """Look up the type-pooled PlaceEmotionSignature for a place."""
     return type_signatures[place["type"]]
 
 
-def format_matrix(title: str, ids: Sequence[str], matrix: np.ndarray) -> str:
-    """Render a symmetric proximity matrix as an aligned plain-text table."""
-    short = [pid[:9] for pid in ids]
-    col_w = 10
-    lines = [title]
-    header = f"{'':10s}" + "".join(f"{label:>{col_w}s}" for label in short)
-    lines.append(header)
-    for row_label, row in zip(short, matrix):
-        cells = "".join(f"{val:{col_w}.3f}" for val in row)
-        lines.append(f"{row_label:10s}{cells}")
-    return "\n".join(lines)
+def _format_sig(label: str, sig: PlaceEmotionSignature) -> str:
+    dims = ", ".join(f"{d[:4]}={sig.chime_vector[d]:.3f}" for d in CHIME_DIMENSIONS)
+    return f"{label} (type={sig.place_type}, n={sig.visit_count}, vol={sig.volatility:.3f}): [{dims}]"
 
 
-def _format_signature(label: str, sig: PlaceEmotionSignature) -> str:
-    dims = ", ".join(
-        f"{dim[:4]}={sig.chime_vector[dim]:.3f}" for dim in CHIME_DIMENSIONS
-    )
-    return (
-        f"{label} (place_type={sig.place_type}, visits={sig.visit_count}, "
-        f"volatility={sig.volatility:.3f}): [{dims}]"
-    )
-
-
-def _pair_breakdown(p1: Dict, p2: Dict) -> str:
+def _pair_summary(p1: Dict, p2: Dict) -> str:
     dist_km = (
         calculate_distance(
             p1["latitude"], p1["longitude"], p2["latitude"], p2["longitude"]
@@ -438,131 +273,61 @@ def _pair_breakdown(p1: Dict, p2: Dict) -> str:
     cat = categorical_proximity(p1["type"], p2["type"])
     ling = linguistic_similarity(p1["language"], p2["language"])
     cult = cultural_similarity(p1["cultural_tags"], p2["cultural_tags"])
-    comp_default = composite_proximity(
-        {**p1, "geo_proximity": geo},
-        {**p2, "geo_proximity": geo},
-    )
-    comp_geo = composite_proximity(
-        {**p1, "geo_proximity": geo},
-        {**p2, "geo_proximity": geo},
-        weights=GEO_ONLY_WEIGHTS,
-    )
-    comp_cat = composite_proximity(
-        {**p1, "geo_proximity": geo},
-        {**p2, "geo_proximity": geo},
-        weights=CATEGORY_ONLY_WEIGHTS,
-    )
+    a, b = {**p1, "geo_proximity": geo}, {**p2, "geo_proximity": geo}
     return (
-        f"  {p1['id']} ({p1['city']}, {p1['type']}) vs "
-        f"{p2['id']} ({p2['city']}, {p2['type']}):\n"
-        f"    distance_km={dist_km:.2f} km -> geo={geo:.3f}, cat={cat:.3f}, "
-        f"ling={ling:.3f}, cult={cult:.3f}\n"
-        f"    composite_default={comp_default:.3f} | geo_only={comp_geo:.3f} | "
-        f"category_only={comp_cat:.3f}"
+        f"  {p1['id']} vs {p2['id']} ({dist_km:.1f} km): geo={geo:.3f}, cat={cat:.3f}, "
+        f"ling={ling:.3f}, cult={cult:.3f} | default={composite_proximity(a, b):.3f}, "
+        f"geo_only={composite_proximity(a, b, weights=GEO_ONLY_WEIGHTS):.3f}, "
+        f"cat_only={composite_proximity(a, b, weights=CATEGORY_ONLY_WEIGHTS):.3f}"
     )
 
 
 def run_baseline(output_path: Optional[Path] = None) -> str:
-    """Execute the baseline reproduction and return the formatted report."""
-    places = build_baseline_places()
-    visits = build_baseline_visits()
-    place_by_id = {p["id"]: p for p in places}
-    ids = [p["id"] for p in places]
-
-    mat_default = compute_proximity_matrix(places)
+    """Run the baseline proximity and signature checks and return a plain report."""
+    places, visits = build_baseline_places(), build_baseline_visits()
+    by_id = {p["id"]: p for p in places}
+    mat_def = compute_proximity_matrix(places)
     mat_geo = compute_proximity_matrix(places, weights=GEO_ONLY_WEIGHTS)
     mat_cat = compute_proximity_matrix(places, weights=CATEGORY_ONLY_WEIGHTS)
-
-    type_sigs = build_type_signatures(visits)
-    inst_sigs = build_instance_signatures(visits)
+    type_sigs, inst_sigs = build_type_signatures(visits), build_instance_signatures(
+        visits
+    )
     anchors = detect_recovery_anchors(type_sigs, threshold=0.6, min_visits=2)
+    anc_ch, sea_ch = by_id["anc_church_recovery"], by_id["sea_church_grief"]
+    sig_anc, sig_sea = get_signature_for_place(
+        anc_ch, type_sigs
+    ), get_signature_for_place(sea_ch, type_sigs)
 
-    anc_church = place_by_id["anc_church_recovery"]
-    sea_church = place_by_id["sea_church_grief"]
-    sig_anc_via_type = get_signature_for_place(anc_church, type_sigs)
-    sig_sea_via_type = get_signature_for_place(sea_church, type_sigs)
-
-    sections = [
+    lines = [
         "=== DREAMS BASELINE PROXIMITY & SIGNATURE REPORT ===",
-        f"Places: {len(places)} | Visits: {len(visits)} | Place Types: {len(type_sigs)}",
-        "",
-        format_matrix(
-            "1. Pairwise composite_proximity (default weights {'geo':0.3,'cat':0.4,'ling':0.15,'cult':0.15})",
-            ids,
-            mat_default,
+        (
+            f"Places: {len(places)} | Visits: {len(visits)} | "
+            f"Default mean={mat_def.mean():.3f} geo={mat_geo.mean():.3f} cat={mat_cat.mean():.3f}"
         ),
+        f"Type-level anchors (threshold=0.6): {anchors}",
         "",
-        format_matrix(
-            "2a. Pairwise composite_proximity (geography only: {'geo':1,'cat':0,'ling':0,'cult':0})",
-            ids,
-            mat_geo,
+        "Type signatures:",
+        *("  " + _format_sig(pt, type_sigs[pt]) for pt in sorted(type_sigs)),
+        "",
+        "Research-gap examples:",
+        _pair_summary(anc_ch, by_id["lis_church_se"]),
+        _pair_summary(anc_ch, by_id["anc_clinic_north"]),
+        f"  Pooled church check: equal={sig_anc == sig_sea}, chime_proximity={chime_proximity(sig_anc, sig_sea):.3f}",
+        "  "
+        + _format_sig("anc_church_recovery (actual)", inst_sigs["anc_church_recovery"]),
+        "  "
+        + _format_sig("sea_church_grief    (actual)", inst_sigs["sea_church_grief"]),
+        (
+            "  Actual church chime_proximity="
+            f"{chime_proximity(inst_sigs['anc_church_recovery'], inst_sigs['sea_church_grief']):.3f}"
         ),
-        "",
-        format_matrix(
-            "2b. Pairwise composite_proximity (category only: {'geo':0,'cat':1,'ling':0,'cult':0})",
-            ids,
-            mat_cat,
-        ),
-        "",
-        "3. Type-Level PlaceEmotionSignature Summary",
     ]
-
-    for pt in sorted(type_sigs):
-        sections.append("  " + _format_signature(pt, type_sigs[pt]))
-    sections.append(f"  Recovery anchors (type-level, threshold=0.6): {anchors}")
-    sections.append("  Type-lookup check for two different churches:")
-    sections.append(
-        "    " + _format_signature("anc_church_recovery ->", sig_anc_via_type)
-    )
-    sections.append(
-        "    " + _format_signature("sea_church_grief    ->", sig_sea_via_type)
-    )
-    sections.append(
-        "    Identical type signature? "
-        f"{sig_anc_via_type == sig_sea_via_type} | "
-        f"chime_proximity={chime_proximity(sig_anc_via_type, sig_sea_via_type):.3f}"
-    )
-
-    sections.extend(
-        [
-            "",
-            "4. Three Concrete Research-Gap Examples",
-            "Example A: Far apart, same place type (high cat, near-zero geo):",
-            _pair_breakdown(anc_church, place_by_id["lis_church_se"]),
-            "",
-            "Example B: Nearby in the same city, different place types (high geo, zero cat):",
-            _pair_breakdown(anc_church, place_by_id["anc_clinic_north"]),
-            "",
-            "Example C: Type-level signature hides place-specific emotional divergence:",
-            "  Assigned by current type-level model (both return identical signature):",
-            "    " + _format_signature("anc_church_recovery", sig_anc_via_type),
-            "    " + _format_signature("sea_church_grief   ", sig_sea_via_type),
-            "  Actual per-place visit profiles pooled into church:",
-            "    "
-            + _format_signature(
-                "anc_church_recovery (actual)", inst_sigs["anc_church_recovery"]
-            ),
-            "    "
-            + _format_signature(
-                "sea_church_grief    (actual)", inst_sigs["sea_church_grief"]
-            ),
-            "  Actual per-place chime_proximity(anc_church_recovery, sea_church_grief) = "
-            f"{chime_proximity(inst_sigs['anc_church_recovery'], inst_sigs['sea_church_grief']):.3f} "
-            "(vs 1.000 under type pooling)",
-        ]
-    )
-
-    report = "\n".join(sections) + "\n"
+    report = "\n".join(lines) + "\n"
     if output_path is not None:
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_text(report, encoding="utf-8", newline="\n")
     return report
 
 
-def main() -> None:
-    report = run_baseline(output_path=DEFAULT_OUTPUT_PATH)
-    print(report, end="")
-
-
 if __name__ == "__main__":
-    main()
+    print(run_baseline(output_path=DEFAULT_OUTPUT_PATH), end="")

@@ -1,4 +1,4 @@
-"""Deterministic synthetic dataset generator with known CHIME ground truth."""
+"""Deterministic synthetic generator with independent effects for all proximity dimensions."""
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -13,8 +13,11 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from dreams_app.core.extra.place_emotion_signature import CHIME_DIMENSIONS  # noqa: E402
+from dreams_app.core.extra.proximity_calculator import (  # noqa: E402
+    normalize_geographic_distance,
+)
 from dreams_app.core.extra.proximity_trajectory import PlaceVisit  # noqa: E402
-
+from dreams_app.location_proximity import calculate_distance  # noqa: E402
 
 PLACE_TAXONOMY_TREE: Dict[str, Tuple[str, ...]] = {
     "religious": ("church", "temple", "mosque"),
@@ -27,7 +30,7 @@ PLACE_TAXONOMY_TREE: Dict[str, Tuple[str, ...]] = {
 
 @dataclass(frozen=True)
 class TaxonomyNode:
-    """Node in the place-type taxonomy tree with parent link and depth."""
+    """Node in the 3-level place taxonomy tree."""
 
     name: str
     parent: Optional[str]
@@ -36,167 +39,104 @@ class TaxonomyNode:
 
 
 def build_taxonomy_nodes() -> Dict[str, TaxonomyNode]:
-    """Return the full taxonomy tree mapping node name to TaxonomyNode."""
+    """Build node mapping for root -> parent groups -> leaf place types."""
     nodes: Dict[str, TaxonomyNode] = {
-        "root": TaxonomyNode(
-            name="root",
-            parent=None,
-            depth=0,
-            children=tuple(PLACE_TAXONOMY_TREE.keys()),
-        )
+        "root": TaxonomyNode("root", None, 0, tuple(PLACE_TAXONOMY_TREE))
     }
-    for group_name, leaf_types in PLACE_TAXONOMY_TREE.items():
-        nodes[group_name] = TaxonomyNode(
-            name=group_name,
-            parent="root",
-            depth=1,
-            children=leaf_types,
-        )
-        for leaf in leaf_types:
-            nodes[leaf] = TaxonomyNode(
-                name=leaf,
-                parent=group_name,
-                depth=2,
-                children=(),
-            )
+    for group_name, leaves in PLACE_TAXONOMY_TREE.items():
+        nodes[group_name] = TaxonomyNode(group_name, "root", 1, leaves)
+        for leaf in leaves:
+            nodes[leaf] = TaxonomyNode(leaf, group_name, 2, ())
     return nodes
 
 
-TAXONOMY_NODES: Dict[str, TaxonomyNode] = build_taxonomy_nodes()
-TAXONOMY_DEPTHS: Dict[str, int] = {
-    name: node.depth for name, node in TAXONOMY_NODES.items()
-}
+TAXONOMY_NODES = build_taxonomy_nodes()
+TAXONOMY_DEPTHS: Dict[str, int] = {k: v.depth for k, v in TAXONOMY_NODES.items()}
 LEAF_TYPES: Tuple[str, ...] = tuple(
-    leaf for leaf_types in PLACE_TAXONOMY_TREE.values() for leaf in leaf_types
+    leaf for leaves in PLACE_TAXONOMY_TREE.values() for leaf in leaves
 )
 LEAF_TO_GROUP: Dict[str, str] = {
-    leaf: group_name
-    for group_name, leaf_types in PLACE_TAXONOMY_TREE.items()
-    for leaf in leaf_types
+    leaf: grp for grp, leaves in PLACE_TAXONOMY_TREE.items() for leaf in leaves
 }
 
-_CITY_TEMPLATES: Tuple[Dict[str, object], ...] = (
-    {
-        "city": "Anchorage",
-        "latitude": 61.2181,
-        "longitude": -149.9003,
-        "language": "english",
-        "tags": ("alaskan", "northern", "community", "coastal"),
-    },
-    {
-        "city": "Seattle",
-        "latitude": 47.6062,
-        "longitude": -122.3321,
-        "language": "english",
-        "tags": ("pacific_northwest", "urban", "coastal", "civic"),
-    },
-    {
-        "city": "Lisbon",
-        "latitude": 38.7223,
-        "longitude": -9.1393,
-        "language": "portuguese",
-        "tags": ("european", "historic", "lusophone", "coastal"),
-    },
-    {
-        "city": "Montreal",
-        "latitude": 45.5017,
-        "longitude": -73.5673,
-        "language": "french",
-        "tags": ("francophone", "historic", "urban", "multicultural"),
-    },
-    {
-        "city": "Madrid",
-        "latitude": 40.4168,
-        "longitude": -3.7038,
-        "language": "spanish",
-        "tags": ("hispanic", "european", "historic", "urban"),
-    },
-    {
-        "city": "Osaka",
-        "latitude": 34.6937,
-        "longitude": 135.5023,
-        "language": "japanese",
-        "tags": ("east_asian", "urban", "historic", "coastal"),
-    },
+_CITIES = (
+    ("Anchorage", 61.2181, -149.9003),
+    ("Seattle", 47.6062, -122.3321),
+    ("Portland", 45.5152, -122.6784),
+    ("Lisbon", 38.7223, -9.1393),
+    ("Madrid", 40.4168, -3.7038),
+    ("Osaka", 34.6937, 135.5023),
 )
-
-_GROUP_TAGS: Dict[str, Tuple[str, ...]] = {
-    "religious": ("spiritual", "heritage", "quiet"),
-    "healthcare": ("care", "wellness", "support"),
-    "recreation": ("outdoor", "green", "public"),
-    "food": ("hospitality", "social", "local"),
-    "civic": ("learning", "public", "neighborhood"),
-}
-
-_NAME_PREFIXES: Tuple[str, ...] = (
-    "St. Mary's",
+_LANGUAGES = ("english", "portuguese", "french", "spanish", "japanese")
+_CULTURAL_TAGS = (
+    "coastal",
+    "heritage",
+    "quiet",
+    "bustling",
+    "artistic",
+    "traditional",
+    "modern",
+    "rural",
+)
+_NAME_PREFIXES = (
     "Northside",
     "Harborview",
     "Cedar Grove",
     "Oakridge",
     "Sunrise",
     "Lakeside",
-    "Downtown",
     "Greenfield",
     "Riverside",
     "Valley View",
-    "Central",
+    "Bayside",
+    "Pinecrest",
+    "Maple",
 )
-
-_TYPE_DISPLAY_NOUNS: Dict[str, str] = {
-    "church": "Church",
-    "temple": "Temple",
-    "mosque": "Mosque",
-    "hospital": "Hospital",
-    "clinic": "Clinic",
-    "pharmacy": "Pharmacy",
-    "park": "Park",
-    "garden": "Garden",
-    "beach": "Beach",
-    "restaurant": "Restaurant",
-    "cafe": "Cafe",
-    "bar": "Bar",
-    "library": "Library",
-    "school": "School",
-    "community_center": "Community Center",
-}
+_NEUTRAL_SUFFIXES = (
+    "Place",
+    "Commons",
+    "Corner",
+    "Annex",
+    "Station",
+    "Terrace",
+    "Haven",
+    "Crossroads",
+)
 
 
 @dataclass(frozen=True)
 class GeneratorConfig:
-    """Configuration for synthetic place and visit emotion generation."""
+    """Configuration for synthetic places, dimensions, and CHIME visit emotions."""
 
     n_places: int = 60
     n_cities: int = 4
     n_users: int = 40
     mean_visits_per_user: float = 8.0
     geo_category_correlation: float = 0.0
+    geo_strength: float = 0.0
     category_strength: float = 1.0
     group_strength: float = 0.8
+    lang_strength: float = 0.0
+    cult_strength: float = 0.0
     place_strength: float = 0.8
     user_strength: float = 0.5
     noise_sd: float = 0.3
     city_spread_deg: float = 0.04
+    leak_type_in_name: bool = False
     base_timestamp: str = "2026-01-01T00:00:00+00:00"
     horizon_days: int = 180
 
     def __post_init__(self) -> None:
-        if self.n_places < 1:
-            raise ValueError("n_places must be at least 1")
-        if self.n_cities < 1:
-            raise ValueError("n_cities must be at least 1")
-        if self.n_users < 1:
-            raise ValueError("n_users must be at least 1")
+        if self.n_places < 1 or self.n_cities < 1 or self.n_users < 1:
+            raise ValueError("n_places, n_cities, and n_users must be >= 1")
         if self.mean_visits_per_user <= 0:
             raise ValueError("mean_visits_per_user must be positive")
         if not 0.0 <= self.geo_category_correlation <= 1.0:
             raise ValueError("geo_category_correlation must be in [0, 1]")
-        if self.noise_sd < 0.0:
-            raise ValueError("noise_sd must be non-negative")
-        if self.city_spread_deg < 0.0:
-            raise ValueError("city_spread_deg must be non-negative")
-        if self.horizon_days < 1:
-            raise ValueError("horizon_days must be at least 1")
+        if self.noise_sd < 0.0 or self.city_spread_deg < 0.0 or self.horizon_days < 1:
+            raise ValueError(
+                "noise_sd >= 0, city_spread_deg >= 0, and horizon_days >= 1 required"
+            )
 
 
 @dataclass(frozen=True)
@@ -214,7 +154,6 @@ class PlaceRecord:
     cultural_tags: Tuple[str, ...]
 
     def to_place_dict(self) -> Dict[str, object]:
-        """Convert to a dict compatible with composite_proximity."""
         return {
             "id": self.id,
             "name": self.name,
@@ -246,8 +185,11 @@ class SyntheticVisit:
 class GroundTruthEffects:
     """Planted latent effect vectors across CHIME_DIMENSIONS."""
 
+    geo_anchor_effect: Dict[str, Dict[str, float]]
     category_effect: Dict[str, Dict[str, float]]
     group_effect: Dict[str, Dict[str, float]]
+    lang_effect: Dict[str, Dict[str, float]]
+    cult_effect: Dict[str, Dict[str, float]]
     place_effect: Dict[str, Dict[str, float]]
     user_effect: Dict[str, Dict[str, float]]
 
@@ -264,183 +206,173 @@ class SyntheticDataset:
 
 
 def _softmax(logits: np.ndarray) -> np.ndarray:
-    shifted = logits - np.max(logits)
-    exp_vals = np.exp(shifted)
-    return exp_vals / np.sum(exp_vals)
+    vals = np.exp(logits - np.max(logits))
+    return vals / np.sum(vals)
 
 
-def _vec_to_chime_dict(vec: np.ndarray) -> Dict[str, float]:
-    return {dim: float(vec[idx]) for idx, dim in enumerate(CHIME_DIMENSIONS)}
+def _vec_dict(vec: np.ndarray) -> Dict[str, float]:
+    return {dim: float(vec[i]) for i, dim in enumerate(CHIME_DIMENSIONS)}
 
 
-def _build_cities(n_cities: int) -> List[Dict[str, object]]:
-    languages = ("english", "portuguese", "french", "spanish", "japanese")
-    cities: List[Dict[str, object]] = []
-    for idx in range(n_cities):
-        if idx < len(_CITY_TEMPLATES):
-            cities.append(dict(_CITY_TEMPLATES[idx]))
-        else:
-            cities.append(
-                {
-                    "city": f"City_{idx + 1}",
-                    "latitude": float(((idx * 17) % 100) - 50),
-                    "longitude": float(((idx * 43) % 240) - 120),
-                    "language": languages[idx % len(languages)],
-                    "tags": (f"region_{idx + 1}", "urban", "community"),
-                }
+def _city_coords(n_cities: int) -> List[Tuple[str, float, float]]:
+    cities = list(_CITIES[:n_cities])
+    for i in range(len(_CITIES), n_cities):
+        cities.append(
+            (
+                f"City_{i + 1}",
+                float(((i * 17) % 100) - 50),
+                float(((i * 43) % 240) - 120),
             )
+        )
     return cities
 
 
-def _build_places(
-    config: GeneratorConfig, rng: np.random.Generator
-) -> List[PlaceRecord]:
-    cities = _build_cities(config.n_cities)
-    type_home_city = {
-        leaf: int(city_idx)
-        for leaf, city_idx in zip(
-            LEAF_TYPES,
-            rng.permutation(np.arange(len(LEAF_TYPES)) % config.n_cities),
+def _build_places(cfg: GeneratorConfig, rng: np.random.Generator) -> List[PlaceRecord]:
+    cities = _city_coords(cfg.n_cities)
+    home_city = {
+        leaf: int(c)
+        for leaf, c in zip(
+            LEAF_TYPES, rng.permutation(np.arange(len(LEAF_TYPES)) % cfg.n_cities)
         )
     }
-    raw_types = [LEAF_TYPES[i % len(LEAF_TYPES)] for i in range(config.n_places)]
-    assigned_types = [raw_types[idx] for idx in rng.permutation(config.n_places)]
-
-    type_counters: Dict[str, int] = {}
+    types = [LEAF_TYPES[i % len(LEAF_TYPES)] for i in rng.permutation(cfg.n_places)]
     places: List[PlaceRecord] = []
-    for idx, place_type in enumerate(assigned_types):
-        group_name = LEAF_TO_GROUP[place_type]
-        if rng.random() < config.geo_category_correlation:
-            city_idx = type_home_city[place_type]
-        else:
-            city_idx = int(rng.integers(0, config.n_cities))
-        city = cities[city_idx]
-
-        lat = float(
-            np.clip(
-                city["latitude"] + rng.normal(0.0, config.city_spread_deg), -90.0, 90.0
-            )
+    for idx, ptype in enumerate(types):
+        cidx = (
+            home_city[ptype]
+            if rng.random() < cfg.geo_category_correlation
+            else int(rng.integers(0, cfg.n_cities))
         )
-        lon = float(
-            np.clip(
-                city["longitude"] + rng.normal(0.0, config.city_spread_deg),
-                -180.0,
-                180.0,
-            )
+        cname, clat, clon = cities[cidx]
+        lat = float(np.clip(clat + rng.normal(0.0, cfg.city_spread_deg), -90.0, 90.0))
+        lon = float(np.clip(clon + rng.normal(0.0, cfg.city_spread_deg), -180.0, 180.0))
+
+        prefix = _NAME_PREFIXES[idx % len(_NAME_PREFIXES)]
+        suffix = (
+            ptype.replace("_", " ").title()
+            if cfg.leak_type_in_name
+            else _NEUTRAL_SUFFIXES[
+                (idx // len(_NAME_PREFIXES)) % len(_NEUTRAL_SUFFIXES)
+            ]
         )
+        name = f"{prefix} {suffix} {idx + 1}"
 
-        occurrence = type_counters.get(place_type, 0)
-        type_counters[place_type] = occurrence + 1
-        prefix = _NAME_PREFIXES[(idx + occurrence) % len(_NAME_PREFIXES)]
-        noun = _TYPE_DISPLAY_NOUNS[place_type]
-        suffix = "" if occurrence < len(_NAME_PREFIXES) else f" #{occurrence + 1}"
-        name = f"{prefix} {noun}{suffix}"
-
-        tag_pool = list(
-            dict.fromkeys((*city["tags"], *_GROUP_TAGS[group_name], place_type))
+        lang = _LANGUAGES[int(rng.integers(0, len(_LANGUAGES)))]
+        n_tags = int(rng.integers(0, 4))
+        chosen = (
+            rng.choice(len(_CULTURAL_TAGS), size=n_tags, replace=False)
+            if n_tags
+            else ()
         )
-        n_tags = int(rng.integers(0, min(3, len(tag_pool)) + 1))
-        if n_tags == 0:
-            tags: Tuple[str, ...] = ()
-        else:
-            chosen = rng.choice(len(tag_pool), size=n_tags, replace=False)
-            tags = tuple(tag_pool[int(k)] for k in chosen)
-
+        tags = tuple(_CULTURAL_TAGS[int(k)] for k in chosen)
         places.append(
             PlaceRecord(
                 id=f"place_{idx:03d}",
                 name=name,
-                type=place_type,
-                group=group_name,
-                city=str(city["city"]),
+                type=ptype,
+                group=LEAF_TO_GROUP[ptype],
+                city=cname,
                 latitude=lat,
                 longitude=lon,
-                language=str(city["language"]),
+                language=lang,
                 cultural_tags=tags,
             )
         )
     return places
 
 
-def _draw_effects(
-    places: List[PlaceRecord],
-    user_ids: List[str],
-    rng: np.random.Generator,
-) -> Tuple[
-    Dict[str, np.ndarray],
-    Dict[str, np.ndarray],
-    Dict[str, np.ndarray],
-    Dict[str, np.ndarray],
-]:
-    n_dims = len(CHIME_DIMENSIONS)
-    cat_arr = {leaf: rng.normal(0.0, 1.0, size=n_dims) for leaf in LEAF_TYPES}
-    grp_arr = {grp: rng.normal(0.0, 1.0, size=n_dims) for grp in PLACE_TAXONOMY_TREE}
-    plc_arr = {p.id: rng.normal(0.0, 1.0, size=n_dims) for p in places}
-    usr_arr = {uid: rng.normal(0.0, 1.0, size=n_dims) for uid in user_ids}
-    return cat_arr, grp_arr, plc_arr, usr_arr
+def _place_geo_vector(
+    place: PlaceRecord, cities: List[Tuple[str, float, float]], anchor_vecs: np.ndarray
+) -> np.ndarray:
+    weights = np.array(
+        [
+            normalize_geographic_distance(
+                calculate_distance(place.latitude, place.longitude, clat, clon) / 1000.0
+            )
+            for _, clat, clon in cities
+        ]
+    )
+    weights = weights / max(float(np.sum(weights)), 1e-12)
+    vec = weights @ anchor_vecs
+    return vec / max(float(np.sqrt(np.sum(weights**2))), 1e-12)
+
+
+def _place_cult_vector(
+    place: PlaceRecord, cult_vecs: Mapping[str, np.ndarray]
+) -> np.ndarray:
+    if not place.cultural_tags:
+        return np.zeros(len(CHIME_DIMENSIONS))
+    stacked = np.mean([cult_vecs[t] for t in place.cultural_tags], axis=0)
+    return stacked * np.sqrt(len(place.cultural_tags))
 
 
 def generate_dataset(
     config: Optional[GeneratorConfig] = None, seed: int = 42
 ) -> SyntheticDataset:
-    """Generate deterministic places, CHIME visits, and ground-truth effect tables."""
+    """Generate deterministic places, CHIME visits, and planted ground-truth tables."""
     cfg = config if config is not None else GeneratorConfig()
     rng = np.random.default_rng(seed)
-
     places = _build_places(cfg, rng)
-    user_ids = [f"user_{idx:03d}" for idx in range(cfg.n_users)]
-    cat_arr, grp_arr, plc_arr, usr_arr = _draw_effects(places, user_ids, rng)
+    cities = _city_coords(cfg.n_cities)
+    user_ids = [f"user_{i:03d}" for i in range(cfg.n_users)]
+    nd = len(CHIME_DIMENSIONS)
+
+    anchor_arr = rng.normal(0.0, 1.0, size=(len(cities), nd))
+    cat_arr = {k: rng.normal(0.0, 1.0, size=nd) for k in LEAF_TYPES}
+    grp_arr = {k: rng.normal(0.0, 1.0, size=nd) for k in PLACE_TAXONOMY_TREE}
+    lang_arr = {k: rng.normal(0.0, 1.0, size=nd) for k in _LANGUAGES}
+    cult_arr = {k: rng.normal(0.0, 1.0, size=nd) for k in _CULTURAL_TAGS}
+    plc_arr = {p.id: rng.normal(0.0, 1.0, size=nd) for p in places}
+    usr_arr = {u: rng.normal(0.0, 1.0, size=nd) for u in user_ids}
+
+    geo_by_place = {p.id: _place_geo_vector(p, cities, anchor_arr) for p in places}
+    cult_by_place = {p.id: _place_cult_vector(p, cult_arr) for p in places}
 
     base_dt = datetime.fromisoformat(cfg.base_timestamp)
     if base_dt.tzinfo is None:
         base_dt = base_dt.replace(tzinfo=timezone.utc)
-    horizon_seconds = max(1, cfg.horizon_days * 86400)
-    n_dims = len(CHIME_DIMENSIONS)
+    horizon_sec = cfg.horizon_days * 86400
 
-    raw_visits: List[Tuple[datetime, str, PlaceRecord, np.ndarray, np.ndarray]] = []
+    raw: List[Tuple[datetime, str, PlaceRecord, np.ndarray, np.ndarray]] = []
     for uid in user_ids:
-        n_visits = int(rng.poisson(cfg.mean_visits_per_user))
-        for _ in range(n_visits):
-            place = places[int(rng.integers(0, len(places)))]
-            offset_sec = int(rng.integers(0, horizon_seconds))
-            ts = base_dt + timedelta(seconds=offset_sec)
+        for _ in range(int(rng.poisson(cfg.mean_visits_per_user))):
+            p = places[int(rng.integers(0, len(places)))]
+            ts = base_dt + timedelta(seconds=int(rng.integers(0, horizon_sec)))
             noise = (
-                rng.normal(0.0, cfg.noise_sd, size=n_dims)
+                rng.normal(0.0, cfg.noise_sd, size=nd)
                 if cfg.noise_sd > 0
-                else np.zeros(n_dims)
+                else np.zeros(nd)
             )
             logits = (
-                cfg.category_strength * cat_arr[place.type]
-                + cfg.group_strength * grp_arr[place.group]
-                + cfg.place_strength * plc_arr[place.id]
+                cfg.geo_strength * geo_by_place[p.id]
+                + cfg.category_strength * cat_arr[p.type]
+                + cfg.group_strength * grp_arr[p.group]
+                + cfg.lang_strength * lang_arr[p.language]
+                + cfg.cult_strength * cult_by_place[p.id]
+                + cfg.place_strength * plc_arr[p.id]
                 + cfg.user_strength * usr_arr[uid]
                 + noise
             )
-            probs = _softmax(logits)
-            raw_visits.append((ts, uid, place, probs, logits))
+            raw.append((ts, uid, p, _softmax(logits), logits))
 
-    raw_visits.sort(key=lambda item: (item[0], item[1], item[2].id))
+    raw.sort(key=lambda item: (item[0], item[1], item[2].id))
     visits = [
         SyntheticVisit(
-            visit_id=f"visit_{idx:05d}",
-            user_id=uid,
-            place_id=place.id,
-            place_type=place.type,
-            place_group=place.group,
-            timestamp=ts,
-            chime=_vec_to_chime_dict(probs),
-            logits=_vec_to_chime_dict(logits),
+            f"visit_{i:05d}", u, p.id, p.type, p.group, ts, _vec_dict(pr), _vec_dict(lg)
         )
-        for idx, (ts, uid, place, probs, logits) in enumerate(raw_visits)
+        for i, (ts, u, p, pr, lg) in enumerate(raw)
     ]
-
     effects = GroundTruthEffects(
-        category_effect={k: _vec_to_chime_dict(v) for k, v in cat_arr.items()},
-        group_effect={k: _vec_to_chime_dict(v) for k, v in grp_arr.items()},
-        place_effect={k: _vec_to_chime_dict(v) for k, v in plc_arr.items()},
-        user_effect={k: _vec_to_chime_dict(v) for k, v in usr_arr.items()},
+        geo_anchor_effect={
+            c[0]: _vec_dict(anchor_arr[i]) for i, c in enumerate(cities)
+        },
+        category_effect={k: _vec_dict(v) for k, v in cat_arr.items()},
+        group_effect={k: _vec_dict(v) for k, v in grp_arr.items()},
+        lang_effect={k: _vec_dict(v) for k, v in lang_arr.items()},
+        cult_effect={k: _vec_dict(v) for k, v in cult_arr.items()},
+        place_effect={k: _vec_dict(v) for k, v in plc_arr.items()},
+        user_effect={k: _vec_dict(v) for k, v in usr_arr.items()},
     )
-
     return SyntheticDataset(
         config=cfg,
         taxonomy=TAXONOMY_NODES,
@@ -451,14 +383,10 @@ def generate_dataset(
 
 
 def export_to_place_visits(dataset: SyntheticDataset) -> List[PlaceVisit]:
-    """Export synthetic visits as dreams_app.core.extra.proximity_trajectory.PlaceVisit objects."""
+    """Export synthetic visits as DREAMS PlaceVisit objects."""
     return [
-        PlaceVisit(
-            place_type=visit.place_type,
-            timestamp=visit.timestamp,
-            chime=dict(visit.chime),
-        )
-        for visit in dataset.visits
+        PlaceVisit(place_type=v.place_type, timestamp=v.timestamp, chime=dict(v.chime))
+        for v in dataset.visits
     ]
 
 
