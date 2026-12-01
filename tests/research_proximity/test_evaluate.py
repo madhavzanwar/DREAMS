@@ -14,6 +14,10 @@ from research.proximity_validation.evaluate import (
 )
 from research.proximity_validation.generate import GeneratorConfig, generate_dataset
 from research.proximity_validation.real_data_check import (
+    PURE_AFFECT_LEXICON,
+    affect_balanced_subsample,
+    affect_drop_one_bucket,
+    affect_smoothing_sensitivity,
     build_real_taxonomy,
     evaluate_real_reviews,
     format_profile_markdown,
@@ -495,3 +499,52 @@ def test_strip_venue_nouns_from_name():
     )
     assert strip_venue_nouns_from_name("Ravana Falls") == "Ravana"
     assert strip_venue_nouns_from_name("Beach") == "unknown_place"
+
+
+def test_lexicon_robustness_helpers_offline():
+    rows = [
+        {
+            "Location_Name": n,
+            "Location_Type": lt,
+            "Located_City": c,
+            "Location": l,
+            "Rating": str(r),
+            "Title": t,
+            "Text": t,
+        }
+        for n, lt, c, l, r, t, count in (
+            ("P1", "Religious Sites", "Kandy", "Central", 5, "peaceful calm serene", 8),
+            (
+                "P2",
+                "Historic Sites",
+                "Anuradhapura",
+                "North Central",
+                5,
+                "calm quiet awe",
+                6,
+            ),
+            ("P3", "Beaches", "Galle", "Southern", 3, "crowded noisy happy", 7),
+            ("P4", "Waterfalls", "Ella", "Uva", 3, "warm welcoming joyful", 5),
+            ("P5", "Gardens", "Kandy", "Central", 4, "happy delight peaceful", 6),
+        )
+        for _ in range(count)
+    ]
+    drop_res = affect_drop_one_bucket(
+        rows, min_reviews=5, n_permutations=10, n_bootstrap=10, seed=0
+    )
+    assert set(drop_res) == set(PURE_AFFECT_LEXICON)
+
+    bal_res = affect_balanced_subsample(rows, seed=0, n_repeats=4, min_reviews=5)
+    assert bal_res["subsample_n"] == 5
+    assert bal_res["n_repeats"] == 4
+    assert set(bal_res["models"]) == {"M0", "M1", "M2", "M4", "M5"}
+
+    smooth_res = affect_smoothing_sensitivity(
+        rows,
+        alphas=(0.1, 0.5, 1.0),
+        min_reviews=5,
+        n_permutations=10,
+        n_bootstrap=10,
+        seed=0,
+    )
+    assert set(smooth_res) == {0.1, 0.5, 1.0}

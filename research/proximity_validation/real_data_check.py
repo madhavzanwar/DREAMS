@@ -357,9 +357,41 @@ def _compute_rating_variance(
     }
 
 
+def _score_place_rows(
+    pname: str,
+    ptype: str,
+    prs: Sequence[Dict[str, str]],
+    lexicon: Dict[str, Tuple[str, ...]],
+    smoothing: float,
+) -> Tuple[np.ndarray, np.ndarray, List[Tuple[str, str, np.ndarray]]]:
+    rhist = np.zeros(5, dtype=float)
+    ahist = np.full(len(lexicon), smoothing, dtype=float)
+    place_ratings: List[Tuple[str, str, np.ndarray]] = []
+    for r in prs:
+        star = int(r["Rating"]) if (r.get("Rating") or "").isdigit() else 0
+        if 1 <= star <= 5:
+            one_hot = np.zeros(5, dtype=float)
+            one_hot[star - 1] = 1.0
+            rhist += one_hot
+            place_ratings.append((pname, ptype, one_hot))
+        toks = [
+            t.strip(".,!?;:\"'()-")
+            for t in ((r.get("Title") or "") + " " + (r.get("Text") or ""))
+            .lower()
+            .split()
+        ]
+        for idx, kws in enumerate(lexicon.values()):
+            ahist[idx] += sum(1 for t in toks if t in kws)
+    return rhist, ahist, place_ratings
+
+
 def _place_rating_and_affect_profiles(
     rows: Sequence[Dict[str, str]],
     min_reviews: int = 10,
+    lexicon: Dict[str, Tuple[str, ...]] = PURE_AFFECT_LEXICON,
+    smoothing: float = 0.5,
+    rng: Optional[np.random.Generator] = None,
+    subsample_n: Optional[int] = None,
 ) -> Tuple[List[Dict[str, object]], np.ndarray, np.ndarray, Dict[str, float]]:
     by_place: Dict[str, List[Dict[str, str]]] = defaultdict(list)
     for row in rows:
@@ -376,24 +408,15 @@ def _place_rating_and_affect_profiles(
         ).most_common(1)[0][0]
         if len(prs) < min_reviews or ptype.lower() not in REAL_TAXONOMY_NODES:
             continue
-        rhist = np.zeros(5, dtype=float)
-        ahist = np.full(len(PURE_AFFECT_LEXICON), 0.5, dtype=float)
-        for r in prs:
-            star = int(r["Rating"]) if (r.get("Rating") or "").isdigit() else 0
-            if 1 <= star <= 5:
-                one_hot = np.zeros(5, dtype=float)
-                one_hot[star - 1] = 1.0
-                rhist += one_hot
-                all_ratings.append((pname, ptype, one_hot))
-            toks = [
-                t.strip(".,!?;:\"'()-")
-                for t in ((r.get("Title") or "") + " " + (r.get("Text") or ""))
-                .lower()
-                .split()
-            ]
-            for idx, kws in enumerate(PURE_AFFECT_LEXICON.values()):
-                ahist[idx] += sum(1 for t in toks if t in kws)
-
+        chosen = (
+            [prs[int(i)] for i in rng.choice(len(prs), size=subsample_n, replace=False)]
+            if rng is not None and subsample_n is not None and len(prs) > subsample_n
+            else prs
+        )
+        rhist, ahist, place_ratings = _score_place_rows(
+            pname, ptype, chosen, lexicon, smoothing
+        )
+        all_ratings.extend(place_ratings)
         if rhist.sum() > 0:
             city = Counter(
                 (r.get("Located_City") or "").strip() for r in prs
@@ -410,6 +433,7 @@ def _place_rating_and_affect_profiles(
                     "type": ptype,
                     "city": city,
                     "province": prov,
+                    "n_reviews": len(prs),
                 }
             )
 
@@ -419,6 +443,37 @@ def _place_rating_and_affect_profiles(
         np.asarray(affect_vecs),
         _compute_rating_variance(all_ratings),
     )
+
+
+def _build_place_features(
+    places: Sequence[Dict[str, object]],
+    tax_nodes: Dict[str, TaxonomyNode],
+) -> Dict[str, np.ndarray]:
+    n = len(places)
+    tri_i, tri_j = np.triu_indices(n, k=1)
+    cat_mat = np.eye(n)
+    city_mat = np.eye(n)
+    prov_mat = np.eye(n)
+    for i in range(n):
+        for j in range(i + 1, n):
+            cat_mat[i, j] = cat_mat[j, i] = category_tree_similarity(
+                places[i], places[j], taxonomy=tax_nodes
+            )
+            city_mat[i, j] = city_mat[j, i] = (
+                1.0 if places[i]["city"] == places[j]["city"] else 0.0
+            )
+            prov_mat[i, j] = prov_mat[j, i] = (
+                1.0 if places[i]["province"] == places[j]["province"] else 0.0
+            )
+    sem_mat = pairwise_matrix(
+        places, dimension="semantic_name", semantic_backend="tfidf"
+    )
+    return {
+        "geo": 0.5 * (city_mat[tri_i, tri_j] + prov_mat[tri_i, tri_j]),
+        "category_tree": cat_mat[tri_i, tri_j],
+        "semantic_name": sem_mat[tri_i, tri_j],
+        "same_city": city_mat[tri_i, tri_j],
+    }
 
 
 def evaluate_real_reviews(
@@ -445,32 +500,7 @@ def evaluate_real_reviews(
         raise ValueError(
             f"Need at least 4 places with >= {min_reviews} reviews, got {n}"
         )
-    tri_i, tri_j = np.triu_indices(n, k=1)
-
-    cat_mat = np.eye(n)
-    city_mat = np.eye(n)
-    prov_mat = np.eye(n)
-    for i in range(n):
-        for j in range(i + 1, n):
-            cat_mat[i, j] = cat_mat[j, i] = category_tree_similarity(
-                places[i], places[j], taxonomy=tax_nodes
-            )
-            city_mat[i, j] = city_mat[j, i] = (
-                1.0 if places[i]["city"] == places[j]["city"] else 0.0
-            )
-            prov_mat[i, j] = prov_mat[j, i] = (
-                1.0 if places[i]["province"] == places[j]["province"] else 0.0
-            )
-    sem_mat = pairwise_matrix(
-        places, dimension="semantic_name", semantic_backend="tfidf"
-    )
-
-    features = {
-        "geo": 0.5 * (city_mat[tri_i, tri_j] + prov_mat[tri_i, tri_j]),
-        "category_tree": cat_mat[tri_i, tri_j],
-        "semantic_name": sem_mat[tri_i, tri_j],
-        "same_city": city_mat[tri_i, tri_j],
-    }
+    features = _build_place_features(places, tax_nodes)
     feat_names = ("geo", "category_tree", "semantic_name")
     rating_res = evaluate_matrices(
         compute_jsd_matrix(r_vecs),
@@ -491,12 +521,115 @@ def evaluate_real_reviews(
     return {
         "taxonomy": taxonomy,
         "n_places": n,
-        "n_pairs": len(tri_i),
+        "n_pairs": len(features["geo"]),
         "n_permutations": n_permutations,
         "variance": var,
         "rating": rating_res,
         "affect": affect_res,
     }
+
+
+def affect_drop_one_bucket(
+    rows: Sequence[Dict[str, str]],
+    min_reviews: int = 10,
+    n_permutations: int = 200,
+    n_bootstrap: int = 100,
+    seed: int = 42,
+    taxonomy: str = "three_group",
+) -> Dict[str, object]:
+    """Drop each affect bucket in turn and re-evaluate affect JSD."""
+    tax_nodes = build_real_taxonomy(taxonomy)
+    feat_names = ("geo", "category_tree", "semantic_name")
+    out: Dict[str, object] = {}
+    for bucket in PURE_AFFECT_LEXICON:
+        reduced = {k: v for k, v in PURE_AFFECT_LEXICON.items() if k != bucket}
+        places, _, a_vecs, _ = _place_rating_and_affect_profiles(
+            rows, min_reviews=min_reviews, lexicon=reduced
+        )
+        features = _build_place_features(places, tax_nodes)
+        out[bucket] = evaluate_matrices(
+            compute_jsd_matrix(a_vecs),
+            features,
+            feature_names=feat_names,
+            n_permutations=n_permutations,
+            n_bootstrap=n_bootstrap,
+            seed=seed,
+        )
+    return out
+
+
+def affect_balanced_subsample(
+    rows: Sequence[Dict[str, str]],
+    seed: int = 42,
+    n_repeats: int = 20,
+    min_reviews: int = 10,
+    taxonomy: str = "three_group",
+) -> Dict[str, object]:
+    """Subsample each eligible place to the minimum eligible review count across repeats."""
+    tax_nodes = build_real_taxonomy(taxonomy)
+    feat_names = ("geo", "category_tree", "semantic_name")
+    base_places, _, _, _ = _place_rating_and_affect_profiles(
+        rows, min_reviews=min_reviews
+    )
+    if len(base_places) < 4:
+        raise ValueError(f"Need at least 4 places with >= {min_reviews} reviews")
+    target_n = min(int(p["n_reviews"]) for p in base_places)
+    features = _build_place_features(base_places, tax_nodes)
+    scores: Dict[str, List[float]] = {m: [] for m in ("M0", "M1", "M2", "M4", "M5")}
+    for rep in range(n_repeats):
+        rng = np.random.default_rng(seed + rep)
+        _, _, a_vecs, _ = _place_rating_and_affect_profiles(
+            rows, min_reviews=min_reviews, rng=rng, subsample_n=target_n
+        )
+        models, _, _, _ = evaluate_matrices(
+            compute_jsd_matrix(a_vecs),
+            features,
+            feature_names=feat_names,
+            n_permutations=0,
+            n_bootstrap=5,
+            seed=seed + rep,
+        )
+        for m in scores:
+            scores[m].append(models[m].spearman)
+    summary = {
+        m: {
+            "mean": float(np.mean(vals)),
+            "sd": float(np.std(vals, ddof=1)) if len(vals) > 1 else 0.0,
+            "min": float(np.min(vals)),
+            "max": float(np.max(vals)),
+        }
+        for m, vals in scores.items()
+    }
+    return {"subsample_n": target_n, "n_repeats": n_repeats, "models": summary}
+
+
+def affect_smoothing_sensitivity(
+    rows: Sequence[Dict[str, str]],
+    alphas: Sequence[float] = (0.1, 0.5, 1.0),
+    min_reviews: int = 10,
+    n_permutations: int = 200,
+    n_bootstrap: int = 100,
+    seed: int = 42,
+    taxonomy: str = "three_group",
+) -> Dict[float, object]:
+    """Check sensitivity of affect JSD to Laplace smoothing alpha."""
+    tax_nodes = build_real_taxonomy(taxonomy)
+    feat_names = ("geo", "category_tree", "semantic_name")
+    out: Dict[float, object] = {}
+    for alpha in alphas:
+        places, _, a_vecs, _ = _place_rating_and_affect_profiles(
+            rows, min_reviews=min_reviews, smoothing=float(alpha)
+        )
+        features = _build_place_features(places, tax_nodes)
+        out[float(alpha)] = evaluate_matrices(
+            compute_jsd_matrix(a_vecs),
+            features,
+            feature_names=feat_names,
+            n_permutations=n_permutations,
+            n_bootstrap=n_bootstrap,
+            seed=seed,
+        )
+    return out
 
 
 def taxonomy_sensitivity(
