@@ -7,9 +7,12 @@ import pytest
 
 from research.proximity_validation.evaluate import (
     MODEL_FEATURES,
+    compute_jsd_matrix,
     compute_variance_decomposition,
     emotional_distance,
     evaluate_dataset,
+    evaluate_leave_both_places_out,
+    iter_leave_both_places_out_subset,
     iter_leave_place_out_splits,
 )
 from research.proximity_validation.generate import GeneratorConfig, generate_dataset
@@ -548,3 +551,42 @@ def test_lexicon_robustness_helpers_offline():
         seed=0,
     )
     assert set(smooth_res) == {0.1, 0.5, 1.0}
+
+
+def test_leave_both_places_out_no_leakage_and_deterministic():
+    n_places = 8
+    tri_i, tri_j = np.triu_indices(n_places, k=1)
+    splits = list(iter_leave_both_places_out_subset(tri_i, tri_j, max_pairs=12, seed=7))
+    assert len(splits) == 12
+    for idx, tr_mask, te_mask in splits:
+        pi, pj = int(tri_i[idx]), int(tri_j[idx])
+        assert te_mask.sum() == 1 and te_mask[idx]
+        assert not np.any(tr_mask & te_mask)
+        assert not np.any(tri_i[tr_mask] == pi)
+        assert not np.any(tri_j[tr_mask] == pi)
+        assert not np.any(tri_i[tr_mask] == pj)
+        assert not np.any(tri_j[tr_mask] == pj)
+
+    rng = np.random.default_rng(11)
+    profiles = rng.dirichlet(np.ones(5), size=n_places)
+    jsd = compute_jsd_matrix(profiles)
+    feats = {
+        "geo": rng.random(len(tri_i)),
+        "category_tree": rng.random(len(tri_i)),
+        "semantic_name": rng.random(len(tri_i)),
+    }
+    r1 = evaluate_leave_both_places_out(
+        jsd,
+        feats,
+        feature_names=("geo", "category_tree", "semantic_name"),
+        max_pairs=12,
+        seed=7,
+    )
+    r2 = evaluate_leave_both_places_out(
+        jsd,
+        feats,
+        feature_names=("geo", "category_tree", "semantic_name"),
+        max_pairs=12,
+        seed=7,
+    )
+    assert r1 == r2

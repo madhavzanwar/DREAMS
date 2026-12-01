@@ -468,3 +468,73 @@ def evaluate_dataset(
         abl,
         compute_variance_decomposition(dataset),
     )
+
+
+def _vec_spearman(a: np.ndarray, b: np.ndarray) -> float:
+    return float(
+        _fold_spearman_from_stats(
+            *_row_rank_stats(a.reshape(1, -1)), *_row_rank_stats(b.reshape(1, -1))
+        )[0]
+    )
+
+
+def iter_leave_both_places_out_subset(
+    pair_i: np.ndarray,
+    pair_j: np.ndarray,
+    max_pairs: int = 300,
+    seed: int = 42,
+) -> Iterator[Tuple[int, np.ndarray, np.ndarray]]:
+    """Yield (pair_idx, train_mask, test_mask) excluding both endpoints from training."""
+    n_pairs = len(pair_i)
+    if n_pairs <= max_pairs:
+        chosen = np.arange(n_pairs, dtype=int)
+    else:
+        chosen = np.sort(
+            np.random.default_rng(seed).choice(n_pairs, size=max_pairs, replace=False)
+        )
+    for idx in chosen:
+        pi, pj = int(pair_i[idx]), int(pair_j[idx])
+        train_mask = (pair_i != pi) & (pair_j != pi) & (pair_i != pj) & (pair_j != pj)
+        test_mask = np.zeros(n_pairs, dtype=bool)
+        test_mask[idx] = True
+        yield int(idx), train_mask, test_mask
+
+
+def evaluate_leave_both_places_out(
+    jsd_mat: np.ndarray,
+    features: Mapping[str, np.ndarray],
+    feature_names: Sequence[str] = MODEL_FEATURES,
+    ridge_alpha: float = 1.0,
+    max_pairs: int = 300,
+    seed: int = 42,
+) -> Dict[str, object]:
+    """Evaluate fixed and learned models under leave-both-places-out CV on a pair subset."""
+    n_places = jsd_mat.shape[0]
+    tri_i, tri_j = np.triu_indices(n_places, k=1)
+    target = -jsd_mat[tri_i, tri_j]
+    splits = list(
+        iter_leave_both_places_out_subset(tri_i, tri_j, max_pairs=max_pairs, seed=seed)
+    )
+    eval_idx = np.asarray([idx for idx, _, _ in splits], dtype=int)
+    y_eval = target[eval_idx]
+
+    x_full = np.column_stack([features[d] for d in feature_names])
+    folds = _prepare_folds(x_full, splits, ridge_alpha=ridge_alpha)
+
+    out: Dict[str, Dict[str, float]] = {}
+    for mname, key in (("M0", "geo"), ("M1", "category_tree"), ("M2", "semantic_name")):
+        if key in features:
+            pred = features[key][eval_idx]
+            out[mname] = {"spearman": _vec_spearman(pred, y_eval)}
+
+    yt4, yp4, _ = _predict_lpo(target, folds, use_nnls=False)
+    out["M4"] = {
+        "spearman": _vec_spearman(yp4.ravel(), yt4.ravel()),
+        "r2": safe_r2(yt4.ravel(), yp4.ravel()),
+    }
+    yt5, yp5, _ = _predict_lpo(target, folds, use_nnls=True)
+    out["M5"] = {
+        "spearman": _vec_spearman(yp5.ravel(), yt5.ravel()),
+        "r2": safe_r2(yt5.ravel(), yp5.ravel()),
+    }
+    return {"n_eval_pairs": len(eval_idx), "models": out}
