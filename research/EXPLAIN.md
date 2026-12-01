@@ -4,7 +4,7 @@
 
 1. **The real dataset is a tourist proxy, not CHIME recovery data:** Zenodo 10073091 contains `16,156` tourist reviews and 1–5 star ratings across `76` Sri Lankan destinations, not CHIME emotions in recovery narratives.
 2. **Real-data effect sizes are small and mixed:** Leave-One-Place-Out (`LPO`) Spearman correlations are `0.05–0.12`, and `93.6%` of star-rating variance is within-place residual noise.
-3. **Learned weights fail Leave-Both-Places-Out (`LBPO`) generalization:** Under `LBPO` (`300` pairs), `M4` (Ridge) and `M5` (NNLS) drop to `-0.058 / -0.059` (ratings) and `-0.015` (affect), whereas fixed `M1` (`0.121 / 0.208`) stays positive. Learned weights over `76` places overfit to shared place endpoints in `LPO`.
+3. **Wide LBPO uncertainty on 76 real places:** Under Leave-Both-Places-Out (`300` pairs, ranked without per-fold intercept `y_mean`), `M4` and `M5` remain positive (`0.082 / 0.072` ratings, `0.112` affect), but their 95% CIs (`[-0.022, 0.192]` and `[-0.025, 0.198]`) cross zero, whereas fixed `M1` (`0.121 [0.017, 0.227]` ratings, `0.229 [0.121, 0.313]` affect) stays strictly above zero.
 4. **No coordinates in the real dataset:** `Reviews.csv` has `has_coordinates=False`, so real-data `geo` uses binary `same_city` / `same_province` flags rather than Haversine distance.
 5. **Custom affect lexicon sensitivity:** `PURE_AFFECT_LEXICON` is an unvalidated 57-word English keyword list; dropping `calm_peace` drops affect `M1` from `0.116` to `0.056`, and balanced subsampling (`35` reviews/place) lowers `M1` from `0.116` to `0.074`.
 6. **Non-proportional synthetic weights:** In `balanced_4dim`, even with roughly equal planted variance (`0.23/0.31/0.23/0.23`), Ridge assigns `0.037` to `geo` vs `0.007` to `cult` (~5x gap) because pairwise feature shapes differ.
@@ -91,7 +91,7 @@ Suppose Place A has CHIME profile `[0.5, 0.2, 0.1, 0.1, 0.1]` and Place B has `[
 
 ### Skeptical Mentor Questions
 
-1. *Why isn't `LPO` enough?* In `LPO`, if test pair `(A, B)` is evaluated in fold `A`, place `B` still appears in training pairs `(B, C)`, `(B, D)`, etc. `LBPO` removes both `A` and `B`, which exposed that `M4`/`M5` overfit on the real dataset (`-0.058 / -0.015`).
+1. *Why isn't `LPO` enough?* In `LPO`, if test pair `(A, B)` is evaluated in fold `A`, place `B` still appears in training pairs `(B, C)`, `(B, D)`, etc. `LBPO` removes both `A` and `B`, and ranking `x_te_s @ coef` without the per-fold `y_mean` intercept prevents a negative pooling artifact across single-pair folds.
 2. *Why permute place indices instead of pair values?* Pairwise distances share endpoints and are not independent; permuting the `N x N` JSD matrix rows/columns preserves that graph dependence under the null.
 3. *Why report `delta_spearman` ablations instead of raw Ridge weights?* Raw weights depend on feature variance and scale; `delta_spearman` directly measures how much held-out prediction drops when a dimension is removed.
 
@@ -109,9 +109,9 @@ Suppose Place A has CHIME profile `[0.5, 0.2, 0.1, 0.1, 0.1]` and Place B has `[
 2. **`_place_rating_and_affect_profiles(rows, ...)`**:
    1. Aggregates 1–5 star histograms and 5-bucket `PURE_AFFECT_LEXICON` counts per destination (`>= 10` reviews, `76` places).
    2. Normalizes each into a probability distribution (with `+0.5` default Laplace smoothing on affect counts).
-3. **`run_full_real_data_report(rows)`**:
-   1. Runs `LPO` (`B=1000` permutations) on star-rating JSD and affect JSD, plus `three_group`/`flat`/`four_group` taxonomy sensitivity.
-   2. Runs raw vs. stripped place names, drop-one-bucket, 20x balanced subsampling (`35` reviews/place), smoothing `0.1/0.5/1.0`, and `LBPO` (`300` pairs).
+3. **`evaluate_real_reviews(rows)` & `taxonomy_sensitivity(rows)`**:
+   1. Runs `LPO` (`B=1000` permutations) on star-rating JSD and affect JSD, plus `three_group`/`flat`/`four_group` taxonomy sensitivity and `strip_names=True` venue-noun stripping.
+   2. Exploratory lexicon sensitivity helpers (`affect_drop_one_bucket`, `affect_balanced_subsample`, `affect_smoothing_sensitivity`) live in `lexicon_checks.py`.
 
 ### Worked Tiny Example
 
@@ -121,4 +121,4 @@ For `"Mirissa Beach"`, `strip_venue_nouns_from_name` removes `"Beach"` and retur
 
 1. *Does this prove proximity predicts CHIME recovery emotions?* No. It only shows weak (`0.05–0.12`) out-of-sample correlation on tourist star ratings and a custom keyword list.
 2. *Why did `flat` taxonomy beat `three_group` on affect (`0.187` vs `0.116`)?* Exact `Location_Type` matching (`Beaches` vs `Waterfalls` = `0.0`) avoids grouping types whose review tone differs.
-3. *Why keep `real_data_check.py` if the effect is small?* Because honest negative/mixed checks (like `M4`/`M5` failing `LBPO` and venue-noun stripping killing `M2`) prevent overclaiming before touching real recovery data.
+3. *Why keep `real_data_check.py` if the effect is small?* Because honest checks (like venue-noun stripping killing `M2` and wide `LBPO` CIs crossing zero for `M4`/`M5`) prevent overclaiming before touching real recovery data.

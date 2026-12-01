@@ -75,15 +75,15 @@ Affect lexicon: custom 57-word English keyword list (`PURE_AFFECT_LEXICON`, 5 bu
 
 ## Leave-One-Place-Out vs. Leave-Both-Places-Out (`max_pairs=300`)
 
-| Target | Model | LPO Fold Spearman | LBPO Pair Spearman |
-|---|---|---:|---:|
-| Ratings | `M0` | 0.077 | 0.124 |
-| Ratings | `M1` | 0.060 | 0.121 |
-| Ratings | `M2` | -0.001 | 0.031 |
-| Ratings | `M4` | 0.089 | -0.058 |
-| Ratings | `M5` | 0.096 | -0.059 |
-| Affect | `M0` | 0.047 | -0.013 |
-| Affect | `M1` | 0.116 | 0.208 |
-| Affect | `M2` | 0.066 | 0.048 |
-| Affect | `M4` | 0.102 | -0.015 |
-| Affect | `M5` | 0.102 | -0.015 |
+| Target | Model | LPO Fold Spearman | LBPO Pair Spearman (95% CI) |
+|---|---|---:|---|
+| Ratings | `M0` | 0.077 | 0.124 [0.010, 0.231] |
+| Ratings | `M1` | 0.060 | 0.121 [0.017, 0.227] |
+| Ratings | `M2` | -0.001 | 0.031 [-0.083, 0.147] |
+| Ratings | `M4` | 0.089 | 0.082 [-0.022, 0.192] |
+| Ratings | `M5` | 0.096 | 0.072 [-0.032, 0.178] |
+| Affect | `M0` | 0.047 | 0.007 [-0.119, 0.110] |
+| Affect | `M1` | 0.116 | 0.229 [0.121, 0.313] |
+| Affect | `M2` | 0.066 | 0.070 [-0.056, 0.166] |
+| Affect | `M4` | 0.102 | 0.112 [-0.025, 0.198] |
+| Affect | `M5` | 0.102 | 0.112 [-0.025, 0.198] |
