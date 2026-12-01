@@ -14,10 +14,12 @@ from research.proximity_validation.evaluate import (
 )
 from research.proximity_validation.generate import GeneratorConfig, generate_dataset
 from research.proximity_validation.real_data_check import (
+    build_real_taxonomy,
     evaluate_real_reviews,
     format_profile_markdown,
     load_reviews_csv,
     profile_reviews_csv,
+    taxonomy_sensitivity,
     validate_lexicon_excludes_venue_nouns,
     verify_file_md5,
 )
@@ -422,3 +424,63 @@ def test_profile_reviews_csv_measures_columns_counts_and_coords():
     assert prof["has_coordinates"] is False
     md = format_profile_markdown(prof)
     assert "not comparable to the synthetic Haversine" in md
+
+
+def test_taxonomy_sensitivity_flat_and_grouped():
+    from research.proximity_validation.distances import category_tree_similarity
+
+    flat = build_real_taxonomy("flat")
+    assert (
+        category_tree_similarity(
+            {"type": "Beaches"}, {"type": "Waterfalls"}, taxonomy=flat
+        )
+        == 0.0
+    )
+    assert (
+        category_tree_similarity(
+            {"type": "Beaches"}, {"type": "Beaches"}, taxonomy=flat
+        )
+        == 1.0
+    )
+
+    four = build_real_taxonomy("four_group")
+    assert category_tree_similarity(
+        {"type": "Gardens"}, {"type": "Farms"}, taxonomy=four
+    ) == pytest.approx(0.5)
+    assert (
+        category_tree_similarity(
+            {"type": "Gardens"}, {"type": "National Parks"}, taxonomy=four
+        )
+        == 0.0
+    )
+
+    rows = [
+        {
+            "Location_Name": n,
+            "Location_Type": lt,
+            "Located_City": c,
+            "Location": l,
+            "Rating": str(r),
+            "Title": t,
+            "Text": t,
+        }
+        for n, lt, c, l, r, t in (
+            ("P1", "Religious Sites", "Kandy", "Central", 5, "peaceful calm"),
+            (
+                "P2",
+                "Historic Sites",
+                "Anuradhapura",
+                "North Central",
+                5,
+                "peaceful quiet",
+            ),
+            ("P3", "Beaches", "Galle", "Southern", 3, "crowded noisy"),
+            ("P4", "Waterfalls", "Ella", "Uva", 3, "crowded"),
+            ("P5", "Gardens", "Kandy", "Central", 4, "happy"),
+        )
+        for _ in range(6)
+    ]
+    sens = taxonomy_sensitivity(
+        rows, min_reviews=5, n_permutations=20, n_bootstrap=20, seed=0
+    )
+    assert set(sens) == {"three_group", "flat", "four_group"}

@@ -45,6 +45,16 @@ REAL_TAXONOMY_GROUPS: Dict[str, Tuple[str, ...]] = {
     ),
 }
 
+# Alternative 4-group taxonomy separating managed attractions (gardens/zoos/farms)
+# from wild natural areas (national parks/wildlife areas).
+FOUR_GROUP_TAXONOMY: Dict[str, Tuple[str, ...]] = {
+    "heritage_culture": ("Religious Sites", "Historic Sites", "Museums"),
+    "water": ("Beaches", "Waterfalls", "Bodies of Water"),
+    "wild_nature": ("National Parks", "Nature & Wildlife Areas"),
+    "managed_attractions": ("Gardens", "Zoological Gardens", "Farms"),
+}
+TAXONOMY_NAMES: Tuple[str, ...] = ("three_group", "flat", "four_group")
+
 # Custom 57-word English affect keyword lexicon authored for this prototype (MIT, same as repo).
 # Not an external validated psychometric lexicon; explicitly excludes taxonomy and venue nouns.
 PURE_AFFECT_LEXICON: Dict[str, Tuple[str, ...]] = {
@@ -163,17 +173,32 @@ def validate_lexicon_excludes_venue_nouns(
 validate_lexicon_excludes_venue_nouns()
 
 
-def build_real_taxonomy() -> Dict[str, TaxonomyNode]:
-    """Build 3-level taxonomy mapping for the 11 Destination Location_Type values."""
-    nodes = {"root": TaxonomyNode("root", None, 0, tuple(REAL_TAXONOMY_GROUPS))}
-    for grp, leaves in REAL_TAXONOMY_GROUPS.items():
+def build_real_taxonomy(variant: str = "three_group") -> Dict[str, TaxonomyNode]:
+    """Build taxonomy mapping ('three_group', 'flat', or 'four_group') over the 11 Location_Type values."""
+    if variant == "flat":
+        leaves = tuple(leaf for grp in REAL_TAXONOMY_GROUPS.values() for leaf in grp)
+        nodes = {"root": TaxonomyNode("root", None, 0, leaves)}
+        for leaf in leaves:
+            nodes[leaf.lower()] = TaxonomyNode(leaf.lower(), "root", 1, ())
+        return nodes
+    groups = (
+        REAL_TAXONOMY_GROUPS
+        if variant == "three_group"
+        else FOUR_GROUP_TAXONOMY if variant == "four_group" else None
+    )
+    if groups is None:
+        raise ValueError(
+            f"Unknown taxonomy variant {variant!r}; expected one of {TAXONOMY_NAMES}"
+        )
+    nodes = {"root": TaxonomyNode("root", None, 0, tuple(groups))}
+    for grp, leaves in groups.items():
         nodes[grp] = TaxonomyNode(grp, "root", 1, leaves)
         for leaf in leaves:
             nodes[leaf.lower()] = TaxonomyNode(leaf.lower(), grp, 2, ())
     return nodes
 
 
-REAL_TAXONOMY_NODES = build_real_taxonomy()
+REAL_TAXONOMY_NODES = build_real_taxonomy("three_group")
 
 
 def verify_file_md5(path: Path, expected_md5: str = EXPECTED_REVIEWS_MD5) -> str:
@@ -383,9 +408,11 @@ def evaluate_real_reviews(
     n_permutations: int = 1000,
     n_bootstrap: int = 200,
     seed: int = 42,
+    taxonomy: str = "three_group",
 ) -> Dict[str, object]:
     """Run LPO CV and place-permutation tests on rating and pure-affect profiles."""
     validate_lexicon_excludes_venue_nouns()
+    tax_nodes = build_real_taxonomy(taxonomy)
     places, r_vecs, a_vecs, var = _place_rating_and_affect_profiles(
         rows, min_reviews=min_reviews
     )
@@ -402,7 +429,7 @@ def evaluate_real_reviews(
     for i in range(n):
         for j in range(i + 1, n):
             cat_mat[i, j] = cat_mat[j, i] = category_tree_similarity(
-                places[i], places[j], taxonomy=REAL_TAXONOMY_NODES
+                places[i], places[j], taxonomy=tax_nodes
             )
             city_mat[i, j] = city_mat[j, i] = (
                 1.0 if places[i]["city"] == places[j]["city"] else 0.0
@@ -438,12 +465,34 @@ def evaluate_real_reviews(
         seed=seed,
     )
     return {
+        "taxonomy": taxonomy,
         "n_places": n,
         "n_pairs": len(tri_i),
         "n_permutations": n_permutations,
         "variance": var,
         "rating": rating_res,
         "affect": affect_res,
+    }
+
+
+def taxonomy_sensitivity(
+    rows: Sequence[Dict[str, str]],
+    min_reviews: int = 10,
+    n_permutations: int = 1000,
+    n_bootstrap: int = 200,
+    seed: int = 42,
+) -> Dict[str, Dict[str, object]]:
+    """Evaluate real reviews across all three taxonomy variants."""
+    return {
+        name: evaluate_real_reviews(
+            rows,
+            min_reviews=min_reviews,
+            n_permutations=n_permutations,
+            n_bootstrap=n_bootstrap,
+            seed=seed,
+            taxonomy=name,
+        )
+        for name in TAXONOMY_NAMES
     }
 
 
