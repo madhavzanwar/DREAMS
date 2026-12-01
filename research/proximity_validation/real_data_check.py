@@ -2,10 +2,11 @@
 
 from collections import Counter, defaultdict
 import csv
+import hashlib
 from pathlib import Path
 import sys
 import tempfile
-from typing import Dict, List, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 import urllib.request
 
 import numpy as np
@@ -25,6 +26,7 @@ from research.proximity_validation.evaluate import (  # noqa: E402
 from research.proximity_validation.generate import TaxonomyNode  # noqa: E402
 
 ZENODO_CSV_URL = "https://zenodo.org/api/records/10073091/files/Reviews.csv/content"
+EXPECTED_REVIEWS_MD5 = "da9f4fedb69e063194d0b6bf450be5d4"
 DEFAULT_CACHE_PATH = (
     Path(tempfile.gettempdir()) / "sri_lanka_reviews_zenodo_10073091.csv"
 )
@@ -173,8 +175,22 @@ def build_real_taxonomy() -> Dict[str, TaxonomyNode]:
 REAL_TAXONOMY_NODES = build_real_taxonomy()
 
 
-def load_reviews_csv(csv_path: Path = DEFAULT_CACHE_PATH) -> List[Dict[str, str]]:
-    """Load Reviews.csv from local path, downloading from Zenodo CC-BY-4.0 release if missing."""
+def verify_file_md5(path: Path, expected_md5: str = EXPECTED_REVIEWS_MD5) -> str:
+    """Compute MD5 of path; delete file and raise ValueError if it mismatches."""
+    digest = hashlib.md5(path.read_bytes()).hexdigest()
+    if digest.lower() != expected_md5.lower():
+        path.unlink(missing_ok=True)
+        raise ValueError(
+            f"MD5 mismatch for {path.name}: expected {expected_md5}, got {digest}"
+        )
+    return digest
+
+
+def load_reviews_csv(
+    csv_path: Path = DEFAULT_CACHE_PATH,
+    expected_md5: Optional[str] = EXPECTED_REVIEWS_MD5,
+) -> List[Dict[str, str]]:
+    """Load Reviews.csv from cache or Zenodo, verifying MD5 integrity."""
     if not csv_path.exists():
         csv_path.parent.mkdir(parents=True, exist_ok=True)
         req = urllib.request.Request(
@@ -182,6 +198,8 @@ def load_reviews_csv(csv_path: Path = DEFAULT_CACHE_PATH) -> List[Dict[str, str]
         )
         with urllib.request.urlopen(req, timeout=45) as resp:
             csv_path.write_bytes(resp.read())
+    if expected_md5 is not None:
+        verify_file_md5(csv_path, expected_md5=expected_md5)
     with csv_path.open("r", encoding="utf-8", errors="replace", newline="") as handle:
         return list(csv.DictReader(handle))
 

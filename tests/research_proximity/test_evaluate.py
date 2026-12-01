@@ -15,7 +15,9 @@ from research.proximity_validation.evaluate import (
 from research.proximity_validation.generate import GeneratorConfig, generate_dataset
 from research.proximity_validation.real_data_check import (
     evaluate_real_reviews,
+    load_reviews_csv,
     validate_lexicon_excludes_venue_nouns,
+    verify_file_md5,
 )
 from research.proximity_validation.run_experiments import (
     format_summary_markdown,
@@ -371,3 +373,17 @@ def test_real_data_adapter_offline_and_lexicon_excludes_nouns():
         and out["variance"]["n_reviews"] == 50
         and out["rating"][0]["M1"].spearman > 0.0
     )
+
+
+def test_verify_file_md5_rejects_and_deletes_corrupt_file(tmp_path):
+    bad_file = tmp_path / "fake_reviews.csv"
+    bad_file.write_text("Location_Name,Rating\nA,5\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="MD5 mismatch"):
+        verify_file_md5(bad_file)
+    assert not bad_file.exists()
+
+    bad_cache = tmp_path / "bad_cache.csv"
+    bad_cache.write_text("corrupt", encoding="utf-8")
+    with pytest.raises(ValueError, match="MD5 mismatch"):
+        load_reviews_csv(bad_cache)
+    assert not bad_cache.exists()
