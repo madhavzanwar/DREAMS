@@ -19,6 +19,7 @@ from research.proximity_validation.real_data_check import (
     format_profile_markdown,
     load_reviews_csv,
     profile_reviews_csv,
+    strip_venue_nouns_from_name,
     taxonomy_sensitivity,
     validate_lexicon_excludes_venue_nouns,
     verify_file_md5,
@@ -484,3 +485,13 @@ def test_taxonomy_sensitivity_flat_and_grouped():
         rows, min_reviews=5, n_permutations=20, n_bootstrap=20, seed=0
     )
     assert set(sens) == {"three_group", "flat", "four_group"}
+
+
+def test_strip_venue_nouns_from_name():
+    assert strip_venue_nouns_from_name("Mirissa Beach") == "Mirissa"
+    assert (
+        strip_venue_nouns_from_name("Temple of the Sacred Tooth Relic")
+        == "the Sacred Tooth Relic"
+    )
+    assert strip_venue_nouns_from_name("Ravana Falls") == "Ravana"
+    assert strip_venue_nouns_from_name("Beach") == "unknown_place"

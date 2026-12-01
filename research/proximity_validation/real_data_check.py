@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 import csv
 import hashlib
 from pathlib import Path
+import re
 import sys
 import tempfile
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -152,20 +153,38 @@ VENUE_STOP_NOUNS: Tuple[str, ...] = (
     "sites",
     "lake",
     "river",
+    "falls",
 )
+
+
+def forbidden_venue_words() -> set:
+    """Return lowercase taxonomy and venue nouns excluded from affect lexicon and stripped names."""
+    forbidden = set(VENUE_STOP_NOUNS)
+    for groups in (REAL_TAXONOMY_GROUPS, FOUR_GROUP_TAXONOMY):
+        for grp, leaves in groups.items():
+            forbidden.update(w.strip().lower() for w in grp.replace("_", " ").split())
+            for leaf in leaves:
+                forbidden.update(w.strip().lower() for w in leaf.lower().split())
+    return forbidden
+
+
+def strip_venue_nouns_from_name(name: str) -> str:
+    """Remove taxonomy and venue nouns from a place name; return fallback if empty."""
+    forbidden = forbidden_venue_words()
+    kept = [
+        tok
+        for tok in re.split(r"[^A-Za-z0-9']+", name)
+        if tok and tok.lower() not in forbidden
+    ]
+    return " ".join(kept) if kept else "unknown_place"
 
 
 def validate_lexicon_excludes_venue_nouns(
     lexicon: Dict[str, Tuple[str, ...]] = PURE_AFFECT_LEXICON,
 ) -> None:
     """Ensure affect lexicon contains no taxonomy or venue nouns."""
-    forbidden = set(VENUE_STOP_NOUNS)
-    for grp, leaves in REAL_TAXONOMY_GROUPS.items():
-        forbidden.update(w.strip().lower() for w in grp.replace("_", " ").split())
-        for leaf in leaves:
-            forbidden.update(w.strip().lower() for w in leaf.lower().split())
     words = {w.lower() for bucket in lexicon.values() for w in bucket}
-    overlap = sorted(words & forbidden)
+    overlap = sorted(words & forbidden_venue_words())
     if overlap:
         raise ValueError(f"Affect lexicon overlaps venue/taxonomy nouns: {overlap}")
 
@@ -409,6 +428,7 @@ def evaluate_real_reviews(
     n_bootstrap: int = 200,
     seed: int = 42,
     taxonomy: str = "three_group",
+    strip_names: bool = False,
 ) -> Dict[str, object]:
     """Run LPO CV and place-permutation tests on rating and pure-affect profiles."""
     validate_lexicon_excludes_venue_nouns()
@@ -416,6 +436,10 @@ def evaluate_real_reviews(
     places, r_vecs, a_vecs, var = _place_rating_and_affect_profiles(
         rows, min_reviews=min_reviews
     )
+    if strip_names:
+        places = [
+            {**p, "name": strip_venue_nouns_from_name(str(p["name"]))} for p in places
+        ]
     n = len(places)
     if n < 4:
         raise ValueError(
