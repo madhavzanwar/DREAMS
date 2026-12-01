@@ -6,6 +6,16 @@ Branch: `research/proximity-validation` (branched from `upstream/main` at `cf19c
 - Upstream bugfix PRs (`#347`, `#349`, `#351`) merged on `2026-11-26`; discussion `#285` guidance arrived `2026-11-27`.
 - Initial prototype (`baseline.py`, `generate.py`, `distances.py`, `evaluate.py`, `run_experiments.py`) was created in one session on `2026-11-28` (`03:55–04:30+ +0530`).
 - Revision pass on `2026-11-30`: fixed synthetic circularity (`geo_strength`, `lang_strength`, `cult_strength`, `leak_type_in_name=False`), softened weight-recovery claims to active-vs-inactive dimension ranking, increased Zenodo `10073091` (`CC-BY-4.0`) permutations to `B=1000`, documented custom 57-word affect lexicon with automated venue-noun exclusion, and restored full `35`-test modular coverage.
+- Skeptical audit & hardening pass on `2026-12-01` (`06:01–06:28+ +0530`, commits `3e29f2c`..`470757a`):
+  - `3e29f2c`: Added MD5 verification (`da9f4fedb69e063194d0b6bf450be5d4`) in `real_data_check.py`, deleting corrupt files on mismatch.
+  - `0fe5bce`: Profiled `Reviews.csv` into `research/results/real_data_profile.md` (`16,156` rows, `76` destinations, `14` columns, `has_coordinates=False`).
+  - `6e97e1b`: Added `taxonomy_sensitivity` (`three_group`, `flat`, `four_group`); `flat` achieved `M1=0.187` on affect vs `0.116` (`three_group`).
+  - `ce0cced`: Added `strip_venue_nouns_from_name`; stripping category words dropped affect `M2` from `0.066` to `0.015 [-0.017, 0.042]`, showing raw-name leakage.
+  - `02fca05`: Added lexicon robustness (`affect_drop_one_bucket`, `affect_balanced_subsample` over 20x35 repeats, `affect_smoothing_sensitivity`).
+  - `30e03f8`: Added Leave-Both-Places-Out (`LBPO`) validation in `evaluate.py`; on `300` real pairs, `M4`/`M5` collapsed to `-0.058/-0.059` (ratings) and `-0.015` (affect) while fixed `M1` stayed positive (`0.121` / `0.208`).
+  - `64b02a2`: Regenerated all synthetic (`35` runs) and real-data outputs with 95% fold CIs and `ΔSpearman` ablations; updated `RESULTS.md` and `REVIEW.md`.
+  - `470757a`: Added plain-language `research/EXPLAIN.md` (weaknesses first, top functions, worked examples, skeptical Q&A).
+  - Verified checks: `flake8` = `0`; `pytest tests/research_proximity -v` = `41 passed`; `HF_HUB_OFFLINE=1 pytest --ignore=tests/test_places365_classifier.py -q` = `552 passed, 3 skipped`.
 
 ## Verified Findings Summary
 - **Baseline gap ([PROXIMITY_MAP.md](PROXIMITY_MAP.md), `baseline.py`):** `PlaceVisit` and `PlaceEmotionSignature` pool by `place_type` only (`anc_church_recovery` Hope `0.867` vs `sea_church_grief` Hope `0.200` collapse into one `church` vector); `CATEGORY_RELATIONSHIPS` holds only 3 pairs; `composite_proximity` weights are fixed.
