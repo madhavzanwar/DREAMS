@@ -16,11 +16,13 @@ from research.proximity_validation.evaluate import (
     iter_leave_place_out_splits,
 )
 from research.proximity_validation.generate import GeneratorConfig, generate_dataset
-from research.proximity_validation.real_data_check import (
-    PURE_AFFECT_LEXICON,
+from research.proximity_validation.lexicon_checks import (
     affect_balanced_subsample,
     affect_drop_one_bucket,
     affect_smoothing_sensitivity,
+)
+from research.proximity_validation.real_data_check import (
+    PURE_AFFECT_LEXICON,
     build_real_taxonomy,
     evaluate_real_reviews,
     format_profile_markdown,
