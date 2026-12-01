@@ -590,3 +590,28 @@ def test_leave_both_places_out_no_leakage_and_deterministic():
         seed=7,
     )
     assert r1 == r2
+
+
+def test_lbpo_pooled_spearman_no_fold_intercept_artifact():
+    n_places = 10
+    tri_i, tri_j = np.triu_indices(n_places, k=1)
+    rng = np.random.default_rng(3)
+    signal = rng.random(len(tri_i))
+    jsd_mat = np.zeros((n_places, n_places), dtype=float)
+    jsd_mat[tri_i, tri_j] = 1.0 - signal
+    jsd_mat[tri_j, tri_i] = 1.0 - signal
+    feats = {
+        "geo": signal,
+        "category_tree": rng.random(len(tri_i)) * 0.01,
+        "semantic_name": rng.random(len(tri_i)) * 0.01,
+    }
+    res = evaluate_leave_both_places_out(
+        jsd_mat,
+        feats,
+        feature_names=("geo", "category_tree", "semantic_name"),
+        max_pairs=45,
+        n_bootstrap=20,
+        seed=3,
+    )
+    assert res["models"]["M4"]["spearman"] > 0.95
+    assert res["models"]["M5"]["spearman"] > 0.95

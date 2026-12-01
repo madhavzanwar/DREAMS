@@ -212,7 +212,7 @@ def _prepare_folds(
 
 
 def _predict_lpo(
-    y: np.ndarray, folds, use_nnls: bool = False
+    y: np.ndarray, folds, use_nnls: bool = False, include_intercept: bool = True
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     y_rows, p_rows, coefs = [], [], []
     for tr_mask, te_mask, x_tr_s, x_te_s, proj in folds:
@@ -220,7 +220,8 @@ def _predict_lpo(
         y_mean = float(np.mean(y_tr))
         coef = nnls(x_tr_s, y_tr - y_mean)[0] if use_nnls else (proj @ (y_tr - y_mean))
         y_rows.append(y[te_mask])
-        p_rows.append(y_mean + x_te_s @ coef)
+        pred = x_te_s @ coef
+        p_rows.append((y_mean + pred) if include_intercept else pred)
         coefs.append(coef)
     return np.asarray(y_rows), np.asarray(p_rows), np.mean(coefs, axis=0)
 
@@ -500,15 +501,27 @@ def iter_leave_both_places_out_subset(
         yield int(idx), train_mask, test_mask
 
 
+def _pair_bootstrap_ci(
+    pred: np.ndarray, y: np.ndarray, n_bootstrap: int = 200, seed: int = 42
+) -> Tuple[float, float]:
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(0, len(y), size=(n_bootstrap, len(y)))
+    rhos = _fold_spearman_from_stats(
+        *_row_rank_stats(pred[idx]), *_row_rank_stats(y[idx])
+    )
+    return float(np.percentile(rhos, 2.5)), float(np.percentile(rhos, 97.5))
+
+
 def evaluate_leave_both_places_out(
     jsd_mat: np.ndarray,
     features: Mapping[str, np.ndarray],
     feature_names: Sequence[str] = MODEL_FEATURES,
     ridge_alpha: float = 1.0,
     max_pairs: int = 300,
+    n_bootstrap: int = 200,
     seed: int = 42,
 ) -> Dict[str, object]:
-    """Evaluate fixed and learned models under leave-both-places-out CV on a pair subset."""
+    """Evaluate fixed and learned models under leave-both-places-out CV without fold-intercept bias."""
     n_places = jsd_mat.shape[0]
     tri_i, tri_j = np.triu_indices(n_places, k=1)
     target = -jsd_mat[tri_i, tri_j]
@@ -525,16 +538,31 @@ def evaluate_leave_both_places_out(
     for mname, key in (("M0", "geo"), ("M1", "category_tree"), ("M2", "semantic_name")):
         if key in features:
             pred = features[key][eval_idx]
-            out[mname] = {"spearman": _vec_spearman(pred, y_eval)}
+            lo, hi = _pair_bootstrap_ci(
+                pred, y_eval, n_bootstrap=n_bootstrap, seed=seed
+            )
+            out[mname] = {
+                "spearman": _vec_spearman(pred, y_eval),
+                "ci_low": lo,
+                "ci_high": hi,
+            }
 
-    yt4, yp4, _ = _predict_lpo(target, folds, use_nnls=False)
+    yt4, yp4, _ = _predict_lpo(target, folds, use_nnls=False, include_intercept=False)
+    lo4, hi4 = _pair_bootstrap_ci(
+        yp4.ravel(), yt4.ravel(), n_bootstrap=n_bootstrap, seed=seed
+    )
     out["M4"] = {
         "spearman": _vec_spearman(yp4.ravel(), yt4.ravel()),
-        "r2": safe_r2(yt4.ravel(), yp4.ravel()),
+        "ci_low": lo4,
+        "ci_high": hi4,
     }
-    yt5, yp5, _ = _predict_lpo(target, folds, use_nnls=True)
+    yt5, yp5, _ = _predict_lpo(target, folds, use_nnls=True, include_intercept=False)
+    lo5, hi5 = _pair_bootstrap_ci(
+        yp5.ravel(), yt5.ravel(), n_bootstrap=n_bootstrap, seed=seed
+    )
     out["M5"] = {
         "spearman": _vec_spearman(yp5.ravel(), yt5.ravel()),
-        "r2": safe_r2(yt5.ravel(), yp5.ravel()),
+        "ci_low": lo5,
+        "ci_high": hi5,
     }
     return {"n_eval_pairs": len(eval_idx), "models": out}
