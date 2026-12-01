@@ -22,6 +22,7 @@ from research.proximity_validation.distances import (  # noqa: E402
 )
 from research.proximity_validation.evaluate import (  # noqa: E402
     compute_jsd_matrix,
+    evaluate_leave_both_places_out,
     evaluate_matrices,
 )
 from research.proximity_validation.generate import TaxonomyNode  # noqa: E402
@@ -658,7 +659,7 @@ def _fmt_p(p_val: float) -> str:
 
 
 def format_real_summary(res: Dict[str, object]) -> str:
-    """Format real-dataset LPO evaluation results cleanly without overstating small proxy effects."""
+    """Format real-dataset LPO evaluation results with CIs and ablations (no raw tiny weights)."""
     var = res["variance"]
     n_perm = res.get("n_permutations", 1000)
     lines = [
@@ -697,23 +698,188 @@ def format_real_summary(res: Dict[str, object]) -> str:
         ("Star ratings (1-5 JSD)", "rating"),
         ("Custom affect lexicon (JSD)", "affect"),
     ):
-        models, m4_w, m5_w, _ = res[key]
+        models, _, _, ablations = res[key]
         for mname in ("M0", "M1", "M2", "M4", "M5"):
             m = models[mname]
             lines.append(
                 f"| {label} | `{mname}` | {m.spearman:.3f} | "
                 f"{_fmt_p(m.p_value)} ({m.p_value:.4f}) | [{m.ci_low:.3f}, {m.ci_high:.3f}] |"
             )
-        m5_str = {k: round(v, 3) for k, v in m5_w.items()}
-        lines.append(
-            f"| {label} weights | `M4/M5` | geo={m4_w['geo']:.3f}, "
-            f"cat={m4_w['category_tree']:.3f}, sem={m4_w['semantic_name']:.3f} | — | NNLS: {m5_str} |"
+        abl_str = ", ".join(
+            f"-{dim}: {abl.delta_spearman:+.3f}" for dim, abl in ablations.items()
         )
+        lines.append(f"| {label} ablations (`M4`) | `ΔSpearman` | {abl_str} | — | — |")
+    return "\n".join(lines) + "\n"
+
+
+def _lbpo_for_target(
+    rows: Sequence[Dict[str, str]],
+    target: str = "rating",
+    min_reviews: int = 10,
+    max_pairs: int = 300,
+    seed: int = 42,
+) -> Dict[str, object]:
+    tax_nodes = build_real_taxonomy("three_group")
+    places, r_vecs, a_vecs, _ = _place_rating_and_affect_profiles(
+        rows, min_reviews=min_reviews
+    )
+    vecs = r_vecs if target == "rating" else a_vecs
+    features = _build_place_features(places, tax_nodes)
+    return evaluate_leave_both_places_out(
+        compute_jsd_matrix(vecs),
+        features,
+        feature_names=("geo", "category_tree", "semantic_name"),
+        max_pairs=max_pairs,
+        seed=seed,
+    )
+
+
+def run_full_real_data_report(
+    rows: Sequence[Dict[str, str]],
+    min_reviews: int = 10,
+    n_permutations: int = 1000,
+    n_bootstrap: int = 200,
+    seed: int = 42,
+) -> str:
+    """Run main LPO, taxonomy, stripped-name, lexicon robustness, and LBPO checks."""
+    base = evaluate_real_reviews(
+        rows,
+        min_reviews=min_reviews,
+        n_permutations=n_permutations,
+        n_bootstrap=n_bootstrap,
+        seed=seed,
+    )
+    stripped = evaluate_real_reviews(
+        rows,
+        min_reviews=min_reviews,
+        n_permutations=n_permutations,
+        n_bootstrap=n_bootstrap,
+        seed=seed,
+        strip_names=True,
+    )
+    tax_sens = taxonomy_sensitivity(
+        rows,
+        min_reviews=min_reviews,
+        n_permutations=200,
+        n_bootstrap=100,
+        seed=seed,
+    )
+    drop_one = affect_drop_one_bucket(
+        rows, min_reviews=min_reviews, n_permutations=200, n_bootstrap=100, seed=seed
+    )
+    balanced = affect_balanced_subsample(
+        rows, seed=seed, n_repeats=20, min_reviews=min_reviews
+    )
+    smooth = affect_smoothing_sensitivity(
+        rows,
+        alphas=(0.1, 0.5, 1.0),
+        min_reviews=min_reviews,
+        n_permutations=200,
+        n_bootstrap=100,
+        seed=seed,
+    )
+    lbpo_r = _lbpo_for_target(rows, target="rating", min_reviews=min_reviews, seed=seed)
+    lbpo_a = _lbpo_for_target(rows, target="affect", min_reviews=min_reviews, seed=seed)
+
+    lines = [format_real_summary(base).rstrip(), ""]
+    lines.extend(["## Taxonomy Sensitivity (`M1` and `M4` LPO Spearman)", ""])
+    lines.extend(
+        ["| Taxonomy | Target | M1 (95% CI) | M4 (95% CI) |", "|---|---|---|---:|"]
+    )
+    for tname in TAXONOMY_NAMES:
+        for label, key in (("Ratings", "rating"), ("Affect", "affect")):
+            ms = tax_sens[tname][key][0]
+            lines.append(
+                f"| `{tname}` | {label} | {ms['M1'].spearman:.3f} [{ms['M1'].ci_low:.3f}, {ms['M1'].ci_high:.3f}] "
+                f"| {ms['M4'].spearman:.3f} [{ms['M4'].ci_low:.3f}, {ms['M4'].ci_high:.3f}] |"
+            )
+
+    lines.extend(["", "## Raw vs. Stripped Place Names (`M2` and `M4`)", ""])
+    lines.extend(
+        ["| Condition | Target | M2 (95% CI) | M4 (95% CI) |", "|---|---|---|---:|"]
+    )
+    for cond, r_obj in (("Raw names", base), ("Stripped venue nouns", stripped)):
+        for label, key in (("Ratings", "rating"), ("Affect", "affect")):
+            ms = r_obj[key][0]
+            lines.append(
+                f"| {cond} | {label} | {ms['M2'].spearman:.3f} [{ms['M2'].ci_low:.3f}, {ms['M2'].ci_high:.3f}] "
+                f"| {ms['M4'].spearman:.3f} [{ms['M4'].ci_low:.3f}, {ms['M4'].ci_high:.3f}] |"
+            )
+
+    lines.extend(["", "## Lexicon Robustness (Exploratory, Affect JSD)", ""])
+    lines.extend(
+        [
+            "### Drop-One-Bucket",
+            "",
+            "| Dropped bucket | M1 Spearman | M4 Spearman |",
+            "|---|---:|---:|",
+        ]
+    )
+    for bucket, b_res in drop_one.items():
+        ms = b_res[0]
+        lines.append(
+            f"| `{bucket}` | {ms['M1'].spearman:.3f} | {ms['M4'].spearman:.3f} |"
+        )
+
+    lines.extend(
+        [
+            "",
+            f"### Balanced Subsampling (`n_repeats={balanced['n_repeats']}`, `subsample_n={balanced['subsample_n']}`)",
+            "",
+            "| Model | Mean Spearman | SD | Min | Max |",
+            "|---|---:|---:|---:|---:|",
+        ]
+    )
+    for mname, st in balanced["models"].items():
+        lines.append(
+            f"| `{mname}` | {st['mean']:.3f} | {st['sd']:.3f} | {st['min']:.3f} | {st['max']:.3f} |"
+        )
+
+    lines.extend(
+        [
+            "",
+            "### Smoothing Sensitivity",
+            "",
+            "| Alpha | M1 Spearman | M4 Spearman |",
+            "|---:|---:|---:|",
+        ]
+    )
+    for alpha, s_res in smooth.items():
+        ms = s_res[0]
+        lines.append(
+            f"| {alpha:.1f} | {ms['M1'].spearman:.3f} | {ms['M4'].spearman:.3f} |"
+        )
+
+    lines.extend(
+        [
+            "",
+            f"## Leave-One-Place-Out vs. Leave-Both-Places-Out (`max_pairs={lbpo_r['n_eval_pairs']}`)",
+            "",
+            "| Target | Model | LPO Fold Spearman | LBPO Pair Spearman |",
+            "|---|---|---:|---:|",
+        ]
+    )
+    for label, key, lbpo_obj in (
+        ("Ratings", "rating", lbpo_r),
+        ("Affect", "affect", lbpo_a),
+    ):
+        lpo_ms = base[key][0]
+        for mname in ("M0", "M1", "M2", "M4", "M5"):
+            lines.append(
+                f"| {label} | `{mname}` | {lpo_ms[mname].spearman:.3f} "
+                f"| {lbpo_obj['models'][mname]['spearman']:.3f} |"
+            )
     return "\n".join(lines) + "\n"
 
 
 if __name__ == "__main__":
-    summary = format_real_summary(evaluate_real_reviews(load_reviews_csv()))
+    csv_rows = load_reviews_csv()
+    prof = profile_reviews_csv(csv_rows)
+    DEFAULT_PROFILE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    DEFAULT_PROFILE_PATH.write_text(
+        format_profile_markdown(prof), encoding="utf-8", newline="\n"
+    )
+    summary = run_full_real_data_report(csv_rows)
     DEFAULT_OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     DEFAULT_OUT_PATH.write_text(summary, encoding="utf-8", newline="\n")
     print(summary, end="")

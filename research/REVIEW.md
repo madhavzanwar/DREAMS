@@ -1,21 +1,17 @@
-# Self-Review & Revisions
+# Self-Review & Known Limitations
 
-## 1. Code Bugs Fixed
-- Fixed cross-place corpus-IDF leakage in `distances.py::_semantic_name_matrix`.
-- Rejected malformed string `cultural_tags` in `distances.py::_dimension_score`.
-- Returned `None` instead of `p_value=1.0` when `M5` permutation runs are skipped in `evaluate.py`.
-- Replaced pooled LPO Spearman (which caused `-0.16..-0.28` null bias) with per-fold `mean_fold_spearman`.
+## Verified Fixes Applied
 
-## 2. Methodological & Reporting Fixes Applied
-- **Removed zero-feature circularity:** Added independent `geo_strength`, `lang_strength`, and `cult_strength` with separate language/tag pools and `leak_type_in_name=False` default (`M2` stays near `0.0`).
-- **Softened weight-recovery claims:** Under `balanced_4dim` (equal planted strengths `1.0`), learned Ridge coefficients (`0.037` geo vs. `0.007` cult) span a ~5× range. Claims now accurately state that Ridge/NNLS **rank active dimensions above inactive (`~0.000`) ones**, rather than recovering proportional magnitudes.
-- **Strengthened real-data proxy reporting (`Zenodo 10073091`, `CC-BY-4.0`):**
-  - Increased permutation count from `300` to `1000` (avoiding `1/301 = 0.0033` floor over-interpretation; reporting `p < 0.01` alongside exact `B=1000` values).
-  - Stated explicitly that effects are small (`0.06`–`0.12` on `76` places), mixed across outcomes (geography slightly higher on ratings; category higher on affect words), `93.6%` of star-rating variance is unexplained review residual, and tourism reviews are only a proxy (no review platform claimed beyond Zenodo metadata).
-  - Documented `PURE_AFFECT_LEXICON` as a custom 57-word MIT-licensed list and enforced taxonomy/venue-noun exclusion via `validate_lexicon_excludes_venue_nouns()` + unit tests.
-- **Test coverage restored (`35` tests):** Verified explicit tests remain for LPO split non-leakage (`test_leave_place_out_splits_have_no_train_test_leakage`), evaluation determinism (`test_evaluation_determinism_given_seed`), JSD `[0, 1]` & validation (`test_jsd_symmetric_zero_for_identical_bounded_and_validates`), ablations, `min_visits` filtering, and offline real-data checks.
+1. **Non-leaky TF-IDF and place names:** `pairwise_matrix(..., dimension="semantic_name")` fits `TfidfVectorizer` strictly on the two place names (`pairwise_tfidf_pair`) rather than the full corpus, and synthetic `generate_dataset` uses `leak_type_in_name=False` by default.
+2. **Download integrity & CSV profiling:** `real_data_check.py` verifies `Reviews.csv` against MD5 `da9f4fedb69e063194d0b6bf450be5d4` (deleting corrupt files on mismatch) and `profile_reviews_csv` records exact measured counts (`16,156` rows, `76` destinations, `has_coordinates=False`).
+3. **Name-stripping, taxonomy, lexicon, and LBPO checks:** Added `strip_venue_nouns_from_name`, `taxonomy_sensitivity` (`three_group`, `flat`, `four_group`), `affect_drop_one_bucket`, `affect_balanced_subsample`, `affect_smoothing_sensitivity`, and `evaluate_leave_both_places_out`.
+4. **Honest uncertainty & ablation reporting:** Replaced raw tiny weight summaries with 95% fold bootstrap CIs, exact `B=1000` permutation `p`-values, and one-dimension-removed ablations.
 
-## 3. Remaining Limits
-- Synthetic runs check estimator ranking only under additive logit assumptions.
-- External benchmark (`Zenodo 10073091`) measures public tourist ratings/text rather than recovery CHIME distributions.
-- Fold bootstrap resamples precomputed LPO folds rather than refitting models on every bootstrap draw.
+## Remaining Limitations
+
+1. **Not CHIME or recovery data:** Zenodo 10073091 contains tourist reviews and 1–5 star ratings, not CHIME emotions from recovery journeys.
+2. **Small proxy effects & high residual variance:** `93.6%` of star-rating variance is within-place residual; `M0–M5` LPO Spearman values are `0.05–0.12` on `76` places.
+3. **No coordinates in real dataset:** Geography is binary (`same_city` / `same_province`), not Haversine distance.
+4. **Learned weights fail LBPO generalization:** Under Leave-Both-Places-Out (`300` pairs), `M4` and `M5` turn negative (`-0.058/-0.059` ratings, `-0.015` affect), showing learned linear weights overfit to shared endpoints in LPO on `76` places.
+5. **Non-proportional synthetic weights:** Even in `balanced_4dim`, learned `M4` weights differ ~5x (`0.037` geo vs `0.007` cult) because pairwise feature shapes differ.
+6. **Custom affect lexicon:** `PURE_AFFECT_LEXICON` is an unvalidated 57-word English list, and `calm_peace` drives much of the affect signal (`M1` drops from `0.116` to `0.056` when dropped).

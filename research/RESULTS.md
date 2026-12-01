@@ -1,28 +1,33 @@
 # Proximity Validation Results
 
-## 1. Synthetic Estimator Check (Non-Leaky Generator)
+## 1. Synthetic Estimator Check (`35` runs, `7` regimes)
 
-Using [generate.py](proximity_validation/generate.py) (`leak_type_in_name=False`, independent `geo`, `category`/`group`, `language`, `cultural_tags`, `place`, and `user` effects), 35 sweep runs (`7` regimes × `5` seeds) test whether leave-place-out Ridge (`M4`) and NNLS (`M5`) **rank active dimensions above inactive ones** ([summary.md](results/summary.md)):
+Source: [research/results/summary.md](results/summary.md) and [research/results/experiments.csv](results/experiments.csv), generated with `leak_type_in_name=False` and `semantic_backend="tfidf"`.
 
-- **Null baseline (`null_signal`):** all models stay near zero (`M4 = -0.021`, `M5 = -0.008`, learned weights ~`0.000`).
-- **Non-leaky names:** `M2 (semantic_name)` stays near zero (`-0.002` to `0.019`) when category words are omitted from names.
-- **Ranking active vs. inactive dimensions (not proportional recovery):**
-  - Sparse regimes rank the planted dimensions above inactive ones (`~0.000`): `cat_only_unconfounded` (`w_cat=0.076`), `geo_plus_lang` (`w_geo=0.095, w_ling=0.053` vs `w_cat=0.003, w_cult=-0.002`), and `cult_plus_cat` (`w_cult=0.028, w_cat=0.024` vs `w_geo=-0.001, w_ling=-0.003`).
-  - However, under `balanced_4dim` (equal planted strengths `1.0`, planted share `0.23/0.31/0.23/0.23`), learned Ridge coefficients (`0.037/0.023/0.028/0.007`) show a roughly **5× gap** between `geo` (`0.037`) and `cult` (`0.007`). Ridge/NNLS rank active dimensions above noise rather than recovering proportional magnitudes across heterogeneous feature shapes (Jaccard tags, tree depths, Haversine decay).
+- **Active vs. inactive dimension ranking:** Across all `6` non-null regimes, Ridge (`M4`) and NNLS (`M5`) assign higher weights to planted active dimensions than to inactive dimensions (`~0.000`). In `null_signal`, both stay near zero (`M4 = -0.021`, `M5 = -0.008`), confirming permutation calibration.
+- **Non-proportional weight recovery:** In `balanced_4dim`, planted variance shares are roughly balanced (`0.23/0.31/0.23/0.23`), yet learned `M4` weights are `0.037` (geo), `0.023` (cat), `0.028` (ling), and `0.007` (cult) — a ~5x gap between `geo` and `cult` due to differing pairwise feature distributions and scaling. Therefore, `M4`/`M5` rank active dimensions above null ones rather than recovering planted strengths proportionally.
+- **High place-level heterogeneity (`cat_only_high_place`):** Increasing within-type place variance (`Var(Place|Type) = 0.297` vs `0.038`) lowers category-only `M1` from `0.322` to `0.184` and `M4` from `0.217` to `0.136`.
+- **Non-leaky names:** With `leak_type_in_name=False`, `M2` (`semantic_name`) stays near zero across all regimes (`-0.002` to `0.019`).
 
-Synthetic runs only check estimator behavior under generator assumptions and say nothing about real human emotions.
+## 2. External Public Dataset Check (Zenodo 10073091, CC BY 4.0)
 
----
+Citation: Sewwandi, T. (2023). Tourist Reviews of Sri Lankan Destinations Dataset (v1). Zenodo. https://doi.org/10.5281/zenodo.10073091 (CC BY 4.0).
 
-## 2. External Public Dataset Check (`Zenodo 10073091`, `CC-BY-4.0`)
+Source: [research/results/real_data_profile.md](results/real_data_profile.md) and [research/results/real_data_summary.md](results/real_data_summary.md).
 
-To test outside our own generator, [real_data_check.py](proximity_validation/real_data_check.py) evaluates **16,156 public destination reviews** across **76 destinations** (`11` `Location_Type` values, `36` cities; citation: Sewwandi, T. (2023). *Tourist Reviews of Sri Lankan Destinations Dataset* (v1). Zenodo. https://doi.org/10.5281/zenodo.10073091 (CC BY 4.0), no specific platform named in the record) using strict leave-place-out CV and `B = 1000` place-level permutations ([real_data_summary.md](results/real_data_summary.md)):
+- **Measured dataset profile (`Reviews.csv`, MD5 `da9f4fedb69e063194d0b6bf450be5d4`):** `16,156` rows across `76` distinct destinations and `14` columns. No coordinate or distance columns are present (`has_coordinates=False`), so `geo` uses binary `same_city`/`same_province` flags and is not comparable to synthetic Haversine distance.
+- **Proxy caveat:** These are tourist star ratings and review text, not CHIME emotions in recovery narratives.
+- **Variance decomposition (star ratings):** `type_share = 0.0160` (`1.6%`), `place_within_type_share = 0.0484` (`4.8%`), and `residual = 0.9356` (`93.6%` unexplained within-place review variation).
+- **LPO CV (`B=1000` place permutations) & one-dimension-removed ablations:**
+  - **Star ratings (1–5 JSD):** `M0` (`0.077`, `p = 0.0030`, 95% CI `[0.037, 0.123]`) slightly exceeds `M1` (`0.060`, `p = 0.0070`, `[0.024, 0.098]`); `M2` is null (`-0.001`, `p = 0.5145`); `M4` reaches `0.089` (`p = 0.0010`, `[0.055, 0.126]`) and `M5` reaches `0.096` (`p = 0.0010`, `[0.052, 0.134]`). Dropping `geo` hurts `M4` most (`-0.041`), followed by `category_tree` (`-0.014`), while dropping `semantic_name` slightly improves `M4` (`+0.006`).
+  - **Custom affect lexicon (JSD, 57 words in `PURE_AFFECT_LEXICON`, disjoint from venue nouns):** `M1` (`0.116`, `p = 0.0010`, `[0.068, 0.161]`) exceeds `M0` (`0.047`, `p = 0.0120`, `[0.016, 0.078]`); `M4` and `M5` both reach `0.102` (`p = 0.0010`, `[0.057, 0.145]`). Dropping `category_tree` hurts `M4` (`-0.014`), dropping `geo` is `-0.001`, and dropping `semantic_name` helps (`+0.011`).
 
-- **Small, mixed effects (`n = 76` places, Spearman `0.05`–`0.12`):**
-  - On **1–5 star ratings (`-JSD`)**, coarse geography (`same_city/province`, `M0 = 0.077`, `p = 0.0030` / `< 0.01`) slightly exceeds `category_tree` (`M1 = 0.060`, `p = 0.0070` / `< 0.01`), `semantic_name` is null (`M2 = -0.001`, `p = 0.5145`), and NNLS (`M5 = 0.096`, `p < 0.01`, weights `geo=0.012, cat=0.006, sem=0.0`) improves slightly over single features.
-  - On the **custom affect lexicon (`-JSD`)**, the pattern flips: `category_tree` leads (`M1 = 0.116`, `p < 0.01`), `semantic_name` reaches `0.066` (`p < 0.01`, likely reflecting real destination names containing `"Beach"` or `"Temple"`), while geography is weaker (`M0 = 0.047`, `p = 0.0120`).
-- **Rating variance decomposition:** `type_share = 0.0160` (`1.6%`), `place_within_type_share = 0.0484` (`4.8%`), and **`93.6%` (`residual_share = 0.9356`) is unexplained within-place review variation**. While `place_within_type` is ~3× `type_share`, both are small fractions of total review variance.
+## 3. Sensitivity & Skeptical Checks on the Real Dataset
 
-### Proxy & Lexicon Limits
-- **Tourist reviews as a proxy:** Public destination star ratings and review keywords are an external proxy benchmark only—not evidence about `CHIME` emotions in personal recovery narratives.
-- **Affect lexicon (`PURE_AFFECT_LEXICON`):** A custom 57-word English keyword list (5 buckets with `+0.5` smoothing) written inside `real_data_check.py` under this repository's MIT license (not a validated psychometric instrument like NRC EmoLex). Unit tests enforce (`validate_lexicon_excludes_venue_nouns`) that none of the 57 words overlap the taxonomy category labels or common venue nouns (`temple`, `beach`, `museum`, `park`, etc.).
+- **Venue-noun leakage in `Location_Name`:** Stripping category words (`Beach`, `Temple`, `Falls`, etc.) drops affect `M2` from `0.066` (`[0.022, 0.101]`) to `0.015` (`[-0.017, 0.042]`, CI crosses zero), showing raw `semantic_name` signal came mostly from venue-type words in place names.
+- **Taxonomy sensitivity:** Grouping `Location_Type` into `three_group` or `four_group` does not uniformly beat `flat` exact-type matching (`flat` affect `M1 = 0.187` vs `three_group = 0.116` and `four_group = 0.106`; `four_group` ratings `M1 = 0.095` vs `flat = 0.069`).
+- **Lexicon robustness (exploratory):**
+  - *Drop-one-bucket:* Removing `calm_peace` drops affect `M1` from `0.116` to `0.056` (`M4` `0.102` to `0.087`), showing sensitivity to that bucket.
+  - *Balanced subsampling (`20` repeats, `35` reviews/place):* Affect `M1` averages `0.074` (`SD = 0.020`, `0.043–0.102`) and `M4` averages `0.063` (`SD = 0.020`, `0.031–0.096`), lower than full-sample estimates due to review-count imbalance.
+  - *Smoothing (`alpha` in `{0.1, 0.5, 1.0}`):* Nearly invariant (`M1 = 0.116`, `M4 = 0.102–0.103`).
+- **Leave-Both-Places-Out (LBPO, `300` pairs):** When both endpoints of a test pair are excluded from training, `M4` and `M5` collapse to `-0.058 / -0.059` (ratings) and `-0.015` (affect), whereas fixed single-feature `M1` (`0.121` ratings, `0.208` affect) and `M0` (`0.124` ratings) stay positive. Learned weights over these `76` places do not generalize to unseen-pair endpoints.
