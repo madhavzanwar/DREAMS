@@ -31,6 +31,7 @@ DEFAULT_CACHE_PATH = (
     Path(tempfile.gettempdir()) / "sri_lanka_reviews_zenodo_10073091.csv"
 )
 DEFAULT_OUT_PATH = _REPO_ROOT / "research" / "results" / "real_data_summary.md"
+DEFAULT_PROFILE_PATH = _REPO_ROOT / "research" / "results" / "real_data_profile.md"
 
 REAL_TAXONOMY_GROUPS: Dict[str, Tuple[str, ...]] = {
     "heritage_religious": ("Religious Sites", "Historic Sites", "Museums"),
@@ -202,6 +203,85 @@ def load_reviews_csv(
         verify_file_md5(csv_path, expected_md5=expected_md5)
     with csv_path.open("r", encoding="utf-8", errors="replace", newline="") as handle:
         return list(csv.DictReader(handle))
+
+
+def profile_reviews_csv(rows: Sequence[Dict[str, str]]) -> Dict[str, object]:
+    """Measure columns, counts, ratings, review lengths, and coordinate presence."""
+    if not rows:
+        raise ValueError("rows must be non-empty")
+    columns = list(rows[0].keys())
+    coord_cols = [
+        c
+        for c in columns
+        if any(tok in c.lower() for tok in ("lat", "lon", "lng", "coord", "distance"))
+    ]
+    dests = {
+        (r.get("Location_Name") or "").strip()
+        for r in rows
+        if (r.get("Location_Name") or "").strip()
+    }
+    loc_types = Counter((r.get("Location_Type") or "").strip() for r in rows)
+    ratings = Counter((r.get("Rating") or "").strip() for r in rows)
+    lengths = np.array(
+        [
+            len(((r.get("Title") or "") + " " + (r.get("Text") or "")).split())
+            for r in rows
+        ],
+        dtype=float,
+    )
+    return {
+        "columns": columns,
+        "n_rows": len(rows),
+        "n_destinations": len(dests),
+        "location_types": dict(loc_types.most_common()),
+        "ratings": dict(sorted(ratings.items())),
+        "review_length_words": {
+            "min": int(np.min(lengths)),
+            "median": float(np.median(lengths)),
+            "mean": float(np.mean(lengths)),
+            "max": int(np.max(lengths)),
+        },
+        "coordinate_columns": coord_cols,
+        "has_coordinates": bool(coord_cols),
+    }
+
+
+def format_profile_markdown(profile: Dict[str, object]) -> str:
+    """Format measured CSV profile into research/results/real_data_profile.md."""
+    rl = profile["review_length_words"]
+    coord_note = (
+        f"Present ({profile['coordinate_columns']}); Haversine distance used."
+        if profile["has_coordinates"]
+        else "None found (`has_coordinates=False`). Geography uses binary `same_city`/`same_province` flags "
+        "and is not comparable to the synthetic Haversine distance dimension."
+    )
+    lines = [
+        "# Measured Profile of `Reviews.csv` (Zenodo 10073091)",
+        "",
+        "Measured directly from the local MD5-verified `Reviews.csv` file (`da9f4fedb69e063194d0b6bf450be5d4`).",
+        "",
+        f"- **Columns ({len(profile['columns'])}):** `{', '.join(profile['columns'])}`",
+        f"- **Rows:** `{profile['n_rows']}`",
+        f"- **Distinct destinations (`Location_Name`):** `{profile['n_destinations']}`",
+        f"- **Coordinates / distance columns:** {coord_note}",
+        (
+            f"- **Review length (`Title + Text` words):** min `{rl['min']}`, median `{rl['median']:.1f}`, "
+            f"mean `{rl['mean']:.1f}`, max `{rl['max']}`"
+        ),
+        "",
+        "## `Location_Type` Counts",
+        "",
+        "| `Location_Type` | Rows |",
+        "|---|---:|",
+        *(f"| `{k}` | {v} |" for k, v in profile["location_types"].items()),
+        "",
+        "## `Rating` Distribution",
+        "",
+        "| `Rating` | Rows |",
+        "|---|---:|",
+        *(f"| `{k}` | {v} |" for k, v in profile["ratings"].items()),
+    ]
+    return "\n".join(lines) + "\n"
 
 
 def _compute_rating_variance(

@@ -15,7 +15,9 @@ from research.proximity_validation.evaluate import (
 from research.proximity_validation.generate import GeneratorConfig, generate_dataset
 from research.proximity_validation.real_data_check import (
     evaluate_real_reviews,
+    format_profile_markdown,
     load_reviews_csv,
+    profile_reviews_csv,
     validate_lexicon_excludes_venue_nouns,
     verify_file_md5,
 )
@@ -387,3 +389,36 @@ def test_verify_file_md5_rejects_and_deletes_corrupt_file(tmp_path):
     with pytest.raises(ValueError, match="MD5 mismatch"):
         load_reviews_csv(bad_cache)
     assert not bad_cache.exists()
+
+
+def test_profile_reviews_csv_measures_columns_counts_and_coords():
+    rows = [
+        {
+            "Location_Name": "A",
+            "Location_Type": "Beaches",
+            "Rating": "5",
+            "Title": "Nice",
+            "Text": "calm sunny day",
+        },
+        {
+            "Location_Name": "A",
+            "Location_Type": "Beaches",
+            "Rating": "4",
+            "Title": "Good",
+            "Text": "quiet",
+        },
+        {
+            "Location_Name": "B",
+            "Location_Type": "Museums",
+            "Rating": "3",
+            "Title": "Okay",
+            "Text": "crowded hall",
+        },
+    ]
+    prof = profile_reviews_csv(rows)
+    assert prof["n_rows"] == 3 and prof["n_destinations"] == 2
+    assert prof["location_types"] == {"Beaches": 2, "Museums": 1}
+    assert prof["ratings"] == {"3": 1, "4": 1, "5": 1}
+    assert prof["has_coordinates"] is False
+    md = format_profile_markdown(prof)
+    assert "not comparable to the synthetic Haversine" in md
