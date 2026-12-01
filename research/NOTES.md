@@ -16,6 +16,11 @@ Branch: `research/proximity-validation` (branched from `upstream/main` at `cf19c
   - `64b02a2`: Regenerated all synthetic (`35` runs) and real-data outputs with 95% fold CIs and `ΔSpearman` ablations; updated `RESULTS.md` and `REVIEW.md`.
   - `470757a`: Added plain-language `research/EXPLAIN.md` (weaknesses first, top functions, worked examples, skeptical Q&A).
   - Verified checks: `flake8` = `0`; `pytest tests/research_proximity -v` = `41 passed`; `HF_HUB_OFFLINE=1 pytest --ignore=tests/test_places365_classifier.py -q` = `552 passed, 3 skipped`.
+- LBPO artifact fix & code trim on `2026-12-01` (`10:12–11:37+ +0530`, commits `432acea`..`9723aee`):
+  - `432acea`: Fixed per-fold `y_mean` intercept bias in `evaluate_leave_both_places_out` (`include_intercept=False` in `_predict_lpo`, added 95% pair-bootstrap CIs and `test_lbpo_pooled_spearman_no_fold_intercept_artifact`). Corrected real-data LBPO (`300` pairs) `M4`/`M5` from `-0.058/-0.059` (ratings) and `-0.015` (affect) to `0.082 [-0.022, 0.192]` / `0.072 [-0.032, 0.178]` (ratings) and `0.112 [-0.025, 0.198]` (affect).
+  - `9185831`: Reduced `real_data_check.py` from `885` lines to `311` lines and extracted exploratory lexicon checks into `lexicon_checks.py` (`107` lines).
+  - `9723aee`: Updated `real_data_summary.md`, `RESULTS.md`, `REVIEW.md`, and `EXPLAIN.md` with corrected LBPO numbers and 95% CIs.
+  - Verified checks: `flake8` = `0`; `pytest tests/research_proximity -v` = `42 passed`; `HF_HUB_OFFLINE=1 pytest --ignore=tests/test_places365_classifier.py -q` = `553 passed, 3 skipped`.
 
 ## Verified Findings Summary
 - **Baseline gap ([PROXIMITY_MAP.md](PROXIMITY_MAP.md), `baseline.py`):** `PlaceVisit` and `PlaceEmotionSignature` pool by `place_type` only (`anc_church_recovery` Hope `0.867` vs `sea_church_grief` Hope `0.200` collapse into one `church` vector); `CATEGORY_RELATIONSHIPS` holds only 3 pairs; `composite_proximity` weights are fixed.
