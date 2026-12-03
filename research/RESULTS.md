@@ -34,3 +34,26 @@ Source: [research/results/real_data_profile.md](results/real_data_profile.md) an
   - *Artifact fix:* Earlier LBPO numbers (`M4/M5` `-0.058/-0.059` on ratings, `-0.015` on affect) came from pooling single-pair predictions that included each fold's training mean `y_mean`, which moves inversely with the held-out pair's target. Ranking `x_te_s @ coef` without `y_mean` removes that bias.
   - *Real dataset (`76` places):* Corrected LBPO `M4`/`M5` are positive (`0.082 [-0.022, 0.192]` and `0.072 [-0.032, 0.178]` on ratings; `0.112 [-0.025, 0.198]` on affect), though their 95% CIs cross zero while fixed `M1` (`0.121 [0.017, 0.227]` ratings, `0.229 [0.121, 0.313]` affect) and `M0` (`0.124 [0.010, 0.231]` ratings) stay strictly above zero.
   - *Synthetic (`seed=0`, `300` pairs):* `null_signal` stays near zero (`M4 = -0.023 [-0.106, 0.099]`, `M5 = -0.067 [-0.172, 0.056]`), `cat_only_unconfounded` gives `M4 = 0.209 [0.093, 0.314]` (`M1 = 0.362 [0.242, 0.447]`), and `balanced_4dim` gives `M4 = 0.257 [0.156, 0.372]` and `M5 = 0.195 [0.095, 0.308]`.
+
+## 4. Partial Pooling: `place_id` vs. `place_type`
+
+Source: [research/results/partial_pooling.md](results/partial_pooling.md) (`10` within-place 50/50 visit splits; `type_only` uses leave-one-place-out full observed training visits).
+
+- **Synthetic sanity check (`59` eligible places):**
+  - When `place_strength = 0.0` (places within a type share one true CHIME distribution), `type_only` stays best (`0.0518` JSD across all `n_obs`), and neither `place_only` (`0.0638` at `half`) nor partial pooling beats it falsely.
+  - When `place_strength = 0.4`, unpooled `place_only` loses to `type_only` at `n_obs = 1` (`ΔJSD = -0.0323 [-0.0454, -0.0175]`), whereas `pooled_m2` beats `type_only` at `n_obs = 1` (`+0.0287 [+0.0226, +0.0352]`) through `half` (`+0.0803 [+0.0692, +0.0923]`, `96.6%` win rate).
+  - When `place_strength = 1.0`, `place_only` at `half` drops JSD from `0.3170` (`type_only`) to `0.0587` (`ΔJSD = +0.2583`, `100.0%` win rate).
+- **Zenodo `10073091` proxy (`76` places, `16,156` reviews):**
+  - *Ratings (`1–5` JSD, `type_only = 0.1776`):* Unpooled `place_only` performs worse than `type_only` at low history sizes (`n_obs = 1` `ΔJSD = -0.3096 [-0.3323, -0.2782]` to `n_obs = 10` `-0.0658 [-0.0868, -0.0433]`). Partial pooling (`pooled_m10`) never underperforms `type_only` at `n_obs = 1..5`, becomes significantly better by `n_obs = 10` (`0.1634` JSD, `ΔJSD = +0.0142 [+0.0017, +0.0271]`), and at `half` reaches `0.1117` (`ΔJSD = +0.0660 [+0.0467, +0.0865]`, `77.6%` win rate), beating both `type_only` (`0.1776`) and unpooled `place_only` (`0.1163`).
+  - *Affect (`5-bucket` JSD, `type_only = 0.2048`):* Unpooled `place_only` again loses at `n_obs = 1..10` (`-0.2232` to `-0.1082`). `pooled_m10` stays comparable to `type_only` at `n_obs = 1..10` (`+0.0006` to `+0.0097`) and reaches `0.1387` at `half` (`ΔJSD = +0.0661 [+0.0480, +0.0878]`, `77.6%` win rate), beating both `type_only` (`0.2048`) and `place_only` (`0.1467`).
+  - **Takeaway:** Place-specific profiles carry real signal beyond `place_type` once enough visits accumulate (`~10+` to `half`), but unpooled `place_id` fails at low counts (`1–5`). Partial pooling captures the place-specific gain without overfitting sparse places.
+
+## 5. EXIF-to-PlaceVisit Technical Plumbing Check
+
+Source: [research/results/exif_demo_output.md](results/exif_demo_output.md) and [research/proximity_validation/exif_place_visit_demo.py](proximity_validation/exif_place_visit_demo.py). Strictly a technical coordinate/proximity check (not scientific evidence).
+
+- Read real camera EXIF `GPSLatitude`, `GPSLongitude`, and `DateTimeOriginal` from `9` CC-licensed Wikimedia Commons JPEGs cached outside git (`CC0`, `CC BY 2.0`, `CC BY-SA 2.0`, `CC BY-SA 3.0`) spanning London, San Francisco, Seattle, and Kandy into `9` `PlaceVisit` records.
+- Verified unit consistency in `dreams_app.location_proximity.calculate_distance` (returns **meters**, divided by `1000.0` before `normalize_geographic_distance`):
+  - Two photos at Elizabeth Tower (`elizabeth_tower_2011.jpg`, `elizabeth_tower_2022.jpg`): `0.015 km` (`15 m`), Geo Prox `1.000`, Composite Prox `1.000`.
+  - Nearby distinct categories in Kandy (`kandy_buddha_station.jpg` `temple` vs `kandy_market.jpg` `cafe`): `0.315 km`, Geo Prox `0.998`, Category Prox `0.0`, Composite Prox `0.428`.
+  - Cross-continent (`kandy_market.jpg` vs `san_francisco_waterfront.jpeg`): `14,459.828 km`, Geo Prox `0.000`.
