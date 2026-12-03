@@ -7,7 +7,9 @@ from PIL import ExifTags, Image
 import pytest
 
 from research.proximity_validation.exif_place_visit_demo import (
+    compute_dhash,
     compute_exif_proximity_report,
+    dhash_similarity,
     extract_exif_metadata,
     scan_exif_folder_to_visits,
 )
@@ -59,3 +61,19 @@ def test_scan_exif_folder_to_visits_and_proximity_report(tmp_path):
     report = compute_exif_proximity_report(records, visits)
     assert "| `a.jpg` | `b.jpg` |" in report
     assert "0.015" in report or "0.014" in report
+    assert "dHash Sim" in report
+
+
+def test_dhash_similarity_distinguishes_same_vs_inverted_gradients(tmp_path):
+    img_a = Image.new("L", (16, 16))
+    img_b = Image.new("L", (16, 16))
+    for x in range(16):
+        for y in range(16):
+            img_a.putpixel((x, y), x * 16)
+            img_b.putpixel((x, y), (15 - x) * 16)
+    pa, pb = tmp_path / "a.jpg", tmp_path / "b.jpg"
+    img_a.convert("RGB").save(pa, "JPEG")
+    img_b.convert("RGB").save(pb, "JPEG")
+    ha, hb = compute_dhash(pa), compute_dhash(pb)
+    assert dhash_similarity(ha, ha) == 1.0
+    assert dhash_similarity(ha, hb) < 0.25

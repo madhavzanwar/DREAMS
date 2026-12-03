@@ -172,11 +172,33 @@ def download_sample_exif_images(cache_dir: Path = DEFAULT_IMAGE_CACHE) -> List[P
     return paths
 
 
+def compute_dhash(image_path: Path, hash_size: int = 8) -> int:
+    """Compute a 64-bit difference hash (dHash) bitmask for a JPEG image."""
+    with Image.open(image_path) as img:
+        gray = img.convert("L").resize(
+            (hash_size + 1, hash_size), Image.Resampling.LANCZOS
+        )
+        px = list(gray.getdata())
+    bits = 0
+    stride = hash_size + 1
+    for row in range(hash_size):
+        row_off = row * stride
+        for col in range(hash_size):
+            bits = (bits << 1) | (1 if px[row_off + col] > px[row_off + col + 1] else 0)
+    return bits
+
+
+def dhash_similarity(hash_a: int, hash_b: int, n_bits: int = 64) -> float:
+    """Return normalized Hamming similarity in [0, 1] between two dHashes."""
+    dist = (hash_a ^ hash_b).bit_count()
+    return 1.0 - dist / float(n_bits)
+
+
 def scan_exif_folder_to_visits(
     image_dir: Path,
     metadata_by_name: Optional[Dict[str, SamplePhotoSpec]] = None,
 ) -> Tuple[List[Dict[str, object]], List[PlaceVisit]]:
-    """Read EXIF GPS from JPEGs in image_dir and build PlaceVisit objects."""
+    """Read EXIF GPS and dHash from JPEGs in image_dir and build PlaceVisit objects."""
     records: List[Dict[str, object]] = []
     visits: List[PlaceVisit] = []
     neutral_chime = {dim: 0.2 for dim in CHIME_DIMENSIONS}
@@ -200,6 +222,7 @@ def scan_exif_folder_to_visits(
                 "latitude": float(meta["latitude"]),
                 "longitude": float(meta["longitude"]),
                 "timestamp": meta["timestamp"].isoformat(),
+                "dhash": compute_dhash(path),
             }
         )
         visits.append(
@@ -237,10 +260,10 @@ def compute_exif_proximity_report(
     lines.extend(
         [
             "",
-            "## Pairwise Geo vs. Composite Proximity",
+            "## Pairwise Geo, Visual (dHash) & Composite Proximity",
             "",
-            "| Photo A | Photo B | Haversine (km) | Geo Prox | Category Prox | Composite Prox |",
-            "|---|---|---:|---:|---:|---:|",
+            "| Photo A | Photo B | Haversine (km) | Geo Prox | dHash Sim | Category Prox | Composite Prox |",
+            "|---|---|---:|---:|---:|---:|---:|",
         ]
     )
     for i in range(len(records)):
@@ -253,13 +276,19 @@ def compute_exif_proximity_report(
                 / 1000.0
             )
             geo_p = normalize_geographic_distance(km, max_distance_km=max_distance_km)
+            vis_p = (
+                dhash_similarity(int(ra["dhash"]), int(rb["dhash"]))
+                if "dhash" in ra and "dhash" in rb
+                else 0.0
+            )
             comp_p = composite_similarity(
                 {**ra, "geo_proximity": geo_p}, {**rb, "geo_proximity": geo_p}
             )
             cat_p = 1.0 if ra["type"] == rb["type"] else 0.0
             if km < 20.0 or cat_p > 0.0 or j == i + 1:
                 lines.append(
-                    f"| `{ra['filename']}` | `{rb['filename']}` | {km:.3f} | {geo_p:.3f} | {cat_p:.1f} | {comp_p:.3f} |"
+                    f"| `{ra['filename']}` | `{rb['filename']}` | {km:.3f} | "
+                    f"{geo_p:.3f} | {vis_p:.3f} | {cat_p:.1f} | {comp_p:.3f} |"
                 )
     return "\n".join(lines) + "\n"
 

@@ -17,18 +17,18 @@ Extracted `9` geotagged images into `9` `PlaceVisit` records.
 | `seattle_park_flag.jpg` | `seattle_center_1` | `park` | 47.60621 | -122.33207 | `2006-07-03T20:44:30` |
 | `seattle_park_horse.jpg` | `seattle_center_2` | `park` | 47.60621 | -122.33207 | `2006-07-02T13:02:00` |
 
-## Pairwise Geo vs. Composite Proximity
+## Pairwise Geo, Visual (dHash) & Composite Proximity
 
-| Photo A | Photo B | Haversine (km) | Geo Prox | Category Prox | Composite Prox |
-|---|---|---:|---:|---:|---:|
-| `big_ben_2025.jpg` | `chinatown_sf.jpg` | 8617.138 | 0.000 | 0.0 | 0.000 |
-| `big_ben_2025.jpg` | `elizabeth_tower_2011.jpg` | 0.044 | 1.000 | 1.0 | 1.000 |
-| `big_ben_2025.jpg` | `elizabeth_tower_2022.jpg` | 0.058 | 1.000 | 1.0 | 1.000 |
-| `chinatown_sf.jpg` | `elizabeth_tower_2011.jpg` | 8617.102 | 0.000 | 0.0 | 0.000 |
-| `chinatown_sf.jpg` | `san_francisco_waterfront.jpeg` | 3.754 | 0.978 | 0.0 | 0.419 |
-| `elizabeth_tower_2011.jpg` | `elizabeth_tower_2022.jpg` | 0.015 | 1.000 | 1.0 | 1.000 |
-| `elizabeth_tower_2022.jpg` | `kandy_buddha_station.jpg` | 8734.581 | 0.000 | 0.0 | 0.000 |
-| `kandy_buddha_station.jpg` | `kandy_market.jpg` | 0.315 | 0.998 | 0.0 | 0.428 |
-| `kandy_market.jpg` | `san_francisco_waterfront.jpeg` | 14459.828 | 0.000 | 0.0 | 0.000 |
-| `san_francisco_waterfront.jpeg` | `seattle_park_flag.jpg` | 1089.524 | 0.001 | 0.0 | 0.001 |
-| `seattle_park_flag.jpg` | `seattle_park_horse.jpg` | 0.000 | 1.000 | 1.0 | 1.000 |
+| Photo A | Photo B | Haversine (km) | Geo Prox | dHash Sim | Category Prox | Composite Prox |
+|---|---|---:|---:|---:|---:|---:|
+| `big_ben_2025.jpg` | `chinatown_sf.jpg` | 8617.138 | 0.000 | 0.375 | 0.0 | 0.000 |
+| `big_ben_2025.jpg` | `elizabeth_tower_2011.jpg` | 0.044 | 1.000 | 0.594 | 1.0 | 1.000 |
+| `big_ben_2025.jpg` | `elizabeth_tower_2022.jpg` | 0.058 | 1.000 | 0.453 | 1.0 | 1.000 |
+| `chinatown_sf.jpg` | `elizabeth_tower_2011.jpg` | 8617.102 | 0.000 | 0.438 | 0.0 | 0.000 |
+| `chinatown_sf.jpg` | `san_francisco_waterfront.jpeg` | 3.754 | 0.978 | 0.547 | 0.0 | 0.419 |
+| `elizabeth_tower_2011.jpg` | `elizabeth_tower_2022.jpg` | 0.015 | 1.000 | 0.391 | 1.0 | 1.000 |
+| `elizabeth_tower_2022.jpg` | `kandy_buddha_station.jpg` | 8734.581 | 0.000 | 0.484 | 0.0 | 0.000 |
+| `kandy_buddha_station.jpg` | `kandy_market.jpg` | 0.315 | 0.998 | 0.438 | 0.0 | 0.428 |
+| `kandy_market.jpg` | `san_francisco_waterfront.jpeg` | 14459.828 | 0.000 | 0.484 | 0.0 | 0.000 |
+| `san_francisco_waterfront.jpeg` | `seattle_park_flag.jpg` | 1089.524 | 0.001 | 0.484 | 0.0 | 0.001 |
+| `seattle_park_flag.jpg` | `seattle_park_horse.jpg` | 0.000 | 1.000 | 0.547 | 1.0 | 1.000 |
