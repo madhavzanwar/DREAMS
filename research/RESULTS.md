@@ -52,8 +52,18 @@ Source: [research/results/partial_pooling.md](results/partial_pooling.md) (`10` 
 
 Source: [research/results/exif_demo_output.md](results/exif_demo_output.md) and [research/proximity_validation/exif_place_visit_demo.py](proximity_validation/exif_place_visit_demo.py). Strictly a technical coordinate/proximity check (not scientific evidence).
 
-- Read real camera EXIF `GPSLatitude`, `GPSLongitude`, and `DateTimeOriginal` from `9` CC-licensed Wikimedia Commons JPEGs cached outside git (`CC0`, `CC BY 2.0`, `CC BY-SA 2.0`, `CC BY-SA 3.0`) spanning London, San Francisco, Seattle, and Kandy into `9` `PlaceVisit` records.
-- Verified unit consistency in `dreams_app.location_proximity.calculate_distance` (returns **meters**, divided by `1000.0` before `normalize_geographic_distance`):
-  - Two photos at Elizabeth Tower (`elizabeth_tower_2011.jpg`, `elizabeth_tower_2022.jpg`): `0.015 km` (`15 m`), Geo Prox `1.000`, Composite Prox `1.000`.
-  - Nearby distinct categories in Kandy (`kandy_buddha_station.jpg` `temple` vs `kandy_market.jpg` `cafe`): `0.315 km`, Geo Prox `0.998`, Category Prox `0.0`, Composite Prox `0.428`.
+- Read real camera EXIF `GPSLatitude`, `GPSLongitude`, and `DateTimeOriginal` from `9` CC-licensed Wikimedia Commons JPEGs cached outside git (`CC0`, `CC BY 2.0`, `CC BY-SA 2.0`, `CC BY-SA 3.0`) spanning London, San Francisco, Seattle, and Kandy into `9` `PlaceVisit` records, and computed `64`-bit `dHash` Hamming similarity.
+- Verified unit consistency in `dreams_app.location_proximity.calculate_distance` (returns **meters**, divided by `1000.0` before `normalize_geographic_distance`) and tested `dHash` visual proximity:
+  - Two photos at Elizabeth Tower (`elizabeth_tower_2011.jpg`, `elizabeth_tower_2022.jpg`): `0.015 km` (`15 m`), Geo Prox `1.000`, `dHash Sim = 0.391`, Composite Prox `1.000` (`big_ben_2025.jpg` vs `2011`: `0.044 km`, `dHash Sim = 0.594`), showing low-level `dHash` alone misses cross-year viewpoint changes and benefits from GPS + CLIP fusion.
+  - Two Seattle Park photos sharing exact coordinate (`seattle_park_flag.jpg`, `seattle_park_horse.jpg`, `0.000 km`): Geo Prox `1.000`, `dHash Sim = 0.547`.
+  - Nearby distinct categories in Kandy (`kandy_buddha_station.jpg` `temple` vs `kandy_market.jpg` `cafe`): `0.315 km`, Geo Prox `0.998`, `dHash Sim = 0.438`, Category Prox `0.0`, Composite Prox `0.428`.
   - Cross-continent (`kandy_market.jpg` vs `san_francisco_waterfront.jpeg`): `14,459.828 km`, Geo Prox `0.000`.
+
+## 6. Time-and-Ordering Experiment (Chronological Split)
+
+Source: [research/results/temporal_order.md](results/temporal_order.md) and [research/proximity_validation/temporal_order.py](proximity_validation/temporal_order.py).
+
+- **Elapsed-time vs. visit-index slope:** Unit-tested on bursty vs spaced visit cadences (`test_index_vs_elapsed_days_slope_distinguishes_bursty_cadence`), showing visit-index OLS slope misstates temporal rates compared to `days_since_start`.
+- **Chronological past→future split on Zenodo `10073091` (`76` places, earliest 50% of `Published_Date` predicting latest 50%):**
+  - *Ratings (`1–5` JSD, `type_only = 0.1839`):* `place_only = 0.1354` (`+0.0485`), **`pooled_m10 = 0.1280`** (`ΔJSD = +0.0559 [+0.0371, +0.0761]`, `69.7%` win rate), beating `place_recency` (`0.1456`) and `pooled_m10_recency` (`0.1362`).
+  - *Affect (`5-bucket` JSD, `type_only = 0.2092`):* `place_only = 0.1594` (`+0.0499`), **`pooled_m10 = 0.1511`** (`ΔJSD = +0.0581 [+0.0379, +0.0781]`, `75.0%` win rate), while aggressive `180`-day recency decay hurt (`0.1753`), demonstrating that recency weighting should be empirically tested rather than assumed.
