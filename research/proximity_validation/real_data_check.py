@@ -39,14 +39,10 @@ FOUR_GROUP_TAXONOMY: Dict[str, Tuple[str, ...]] = {
 }
 TAXONOMY_NAMES: Tuple[str, ...] = ("three_group", "flat", "four_group")
 PURE_AFFECT_LEXICON: Dict[str, Tuple[str, ...]] = {
-    "calm_peace": tuple("calm peaceful serene tranquil quiet relaxing relaxed soothing stillness rest".split()),
-    "joy_delight": tuple(
-        "happy joy joyful delighted delightful pleasant cheerful glad love loved amazing awesome great fun".split()
-    ),
-    "awe_inspiration": tuple("awe inspiring breathtaking stunning magnificent wonderful incredible impressive".split()),
-    "warmth_belonging": tuple(
-        "warm friendly welcoming kind hospitality hospitable community welcome helpful sharing together".split()
-    ),
+    "calm_peace": tuple("peace peaceful calm serene quiet relax relaxing tranquil soothing".split()),
+    "joy_delight": tuple("happy joy love loved wonderful amazing awesome fantastic enjoy enjoyed delightful pleased".split()),
+    "awe_inspiration": tuple("awe inspiring inspired moving touched humble humbling majestic magical blessed".split()),
+    "warmth_belonging": tuple("friendly warm kind welcoming welcome helpful hospitable sharing together".split()),
     "discomfort_distress": tuple(
         "crowded dirty disappointing disappointed bad boring noisy rude terrible awful sad uncomfortable annoying waste"
         .split()
