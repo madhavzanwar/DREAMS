@@ -238,8 +238,19 @@ def upload_post():
 
         mongo = current_app.mongo
 
-        # We maintain previous keyword updating logic so older flask dashboards don't break
-        if keywords_for_mongo and keyword_type:
+        insert_result = mongo['posts'].insert_one(post_doc)
+    except Exception:
+        _remove_uploaded_image(image_path, "post processing or persistence failure")
+        raise
+
+    if not insert_result.acknowledged:
+        _remove_uploaded_image(image_path, "unacknowledged post insert")
+        return jsonify({'error': 'Failed to create post'}), 500
+
+    # We maintain previous keyword updating logic so older flask dashboards don't break.
+    # Run only after the post is persisted so failed inserts cannot leave orphaned keywords.
+    if keywords_for_mongo and keyword_type:
+        try:
             kw_update_result = mongo['keywords'].update_one(
                 {'user_id': user_id},
                 {'$push': {keyword_type: {'$each': keywords_for_mongo}}},
@@ -257,15 +268,12 @@ def upload_post():
                         {'_id': kw_update_result.upserted_id},
                         {'$set': {'negative_keywords': []}}
                     )
-
-        insert_result = mongo['posts'].insert_one(post_doc)
-    except Exception:
-        _remove_uploaded_image(image_path, "post processing or persistence failure")
-        raise
-
-    if not insert_result.acknowledged:
-        _remove_uploaded_image(image_path, "unacknowledged post insert")
-        return jsonify({'error': 'Failed to create post'}), 500
+        except Exception:
+            logger.exception(
+                "Failed to update keywords for saved post %s (user_id=%s)",
+                insert_result.inserted_id,
+                user_id,
+            )
 
     # Fire-and-forget: enrich location in a background thread so the
     # response is not blocked by Nominatim rate-limiting (~1.1 s).

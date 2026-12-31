@@ -161,7 +161,7 @@ def test_upload_removes_saved_image_if_insert_one_raises(
     assert os.listdir(app.config["UPLOAD_FOLDER"]) == []
 
 
-def test_upload_removes_saved_image_if_keywords_update_raises(
+def test_upload_preserves_saved_image_and_returns_201_if_keywords_update_raises(
     auth_client, app, mock_mongo, stub_upload_deps
 ):
     stub_upload_deps.process_new_post.return_value = {
@@ -178,18 +178,21 @@ def test_upload_removes_saved_image_if_keywords_update_raises(
         f"{ROUTES}.extract_keywords_and_vectors",
         return_value=[{"keyword": "sunshine", "embedding": [0.1, 0.2]}],
     ):
-        with pytest.raises(RuntimeError, match="mongo keywords update failed"):
-            auth_client.post(
-                "/api/upload",
-                data={"caption": "hi", "image": (make_png(), "x.png")},
-                content_type="multipart/form-data",
-            )
+        resp = auth_client.post(
+            "/api/upload",
+            data={"caption": "hi", "image": (make_png(), "x.png")},
+            content_type="multipart/form-data",
+        )
 
-    assert os.listdir(app.config["UPLOAD_FOLDER"]) == []
-    mock_mongo["posts"].insert_one.assert_not_called()
+    assert resp.status_code == 201
+    saved_path = resp.get_json()["image_path"]
+    assert os.path.isfile(saved_path)
+    assert len(os.listdir(app.config["UPLOAD_FOLDER"])) == 1
+    mock_mongo["posts"].insert_one.assert_called_once()
+    mock_mongo["keywords"].update_one.assert_called_once()
 
 
-def test_upload_removes_saved_image_if_keywords_upsert_init_raises(
+def test_upload_preserves_saved_image_and_returns_201_if_keywords_upsert_init_raises(
     auth_client, app, mock_mongo, stub_upload_deps
 ):
     stub_upload_deps.process_new_post.return_value = {
@@ -208,15 +211,123 @@ def test_upload_removes_saved_image_if_keywords_upsert_init_raises(
         f"{ROUTES}.extract_keywords_and_vectors",
         return_value=[{"keyword": "rain", "embedding": [0.3, 0.4]}],
     ):
-        with pytest.raises(RuntimeError, match="mongo upsert init failed"):
+        resp = auth_client.post(
+            "/api/upload",
+            data={"caption": "hi", "image": (make_png(), "x.png")},
+            content_type="multipart/form-data",
+        )
+
+    assert resp.status_code == 201
+    saved_path = resp.get_json()["image_path"]
+    assert os.path.isfile(saved_path)
+    assert len(os.listdir(app.config["UPLOAD_FOLDER"])) == 1
+    mock_mongo["posts"].insert_one.assert_called_once()
+    assert mock_mongo["keywords"].update_one.call_count == 2
+
+
+def test_upload_skips_keywords_update_if_insert_one_raises(
+    auth_client, app, mock_mongo, stub_upload_deps
+):
+    stub_upload_deps.process_new_post.return_value = {
+        "post_doc": {
+            "timestamp": datetime.now(timezone.utc),
+            "sentiment": {"label": "positive"},
+        }
+    }
+    mock_mongo["posts"].insert_one.side_effect = RuntimeError("mongo insert failed")
+
+    with patch(
+        f"{ROUTES}.extract_keywords_and_vectors",
+        return_value=[{"keyword": "sunshine", "embedding": [0.1, 0.2]}],
+    ):
+        with pytest.raises(RuntimeError, match="mongo insert failed"):
             auth_client.post(
                 "/api/upload",
                 data={"caption": "hi", "image": (make_png(), "x.png")},
                 content_type="multipart/form-data",
             )
 
+    mock_mongo["keywords"].update_one.assert_not_called()
     assert os.listdir(app.config["UPLOAD_FOLDER"]) == []
-    mock_mongo["posts"].insert_one.assert_not_called()
+
+
+def test_upload_skips_keywords_update_if_insert_not_acknowledged(
+    auth_client, app, mock_mongo, stub_upload_deps
+):
+    stub_upload_deps.process_new_post.return_value = {
+        "post_doc": {
+            "timestamp": datetime.now(timezone.utc),
+            "sentiment": {"label": "negative"},
+        }
+    }
+    mock_mongo["posts"].insert_one.return_value.acknowledged = False
+
+    with patch(
+        f"{ROUTES}.extract_keywords_and_vectors",
+        return_value=[{"keyword": "rain", "embedding": [0.3, 0.4]}],
+    ):
+        resp = auth_client.post(
+            "/api/upload",
+            data={"caption": "hi", "image": (make_png(), "x.png")},
+            content_type="multipart/form-data",
+        )
+
+    assert resp.status_code == 500
+    assert resp.get_json() == {"error": "Failed to create post"}
+    mock_mongo["keywords"].update_one.assert_not_called()
+    assert os.listdir(app.config["UPLOAD_FOLDER"]) == []
+
+
+def test_upload_updates_keywords_after_post_insert_and_initializes_opposite_list(
+    auth_client, mock_mongo, stub_upload_deps
+):
+    stub_upload_deps.process_new_post.return_value = {
+        "post_doc": {
+            "timestamp": datetime.now(timezone.utc),
+            "sentiment": {"label": "positive"},
+        }
+    }
+    call_order = []
+
+    def fake_insert_one(doc):
+        call_order.append("insert_post")
+        return MagicMock(acknowledged=True, inserted_id="post-1")
+
+    def fake_update_one(query, update, upsert=False):
+        call_order.append(("update_keywords", query, update, upsert))
+        if upsert:
+            return MagicMock(upserted_id="kw-doc-1")
+        return MagicMock(upserted_id=None)
+
+    mock_mongo["posts"].insert_one.side_effect = fake_insert_one
+    mock_mongo["keywords"].update_one.side_effect = fake_update_one
+
+    with patch(
+        f"{ROUTES}.extract_keywords_and_vectors",
+        return_value=[{"keyword": "sunshine", "embedding": [0.1, 0.2]}],
+    ):
+        resp = auth_client.post(
+            "/api/upload",
+            data={"caption": "hi", "image": (make_png(), "x.png")},
+            content_type="multipart/form-data",
+        )
+
+    assert resp.status_code == 201
+    assert call_order == [
+        "insert_post",
+        (
+            "update_keywords",
+            {"user_id": "user-a"},
+            {"$push": {"positive_keywords": {"$each": [{"keyword": "sunshine"}]}}},
+            True,
+        ),
+        (
+            "update_keywords",
+            {"_id": "kw-doc-1"},
+            {"$set": {"negative_keywords": []}},
+            False,
+        ),
+    ]
 
 
 def test_upload_removes_saved_image_if_gps_extraction_raises(
